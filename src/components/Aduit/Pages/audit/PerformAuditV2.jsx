@@ -156,17 +156,40 @@ const PerformAuditV2 = () => {
   const scored = sections.map((sec) => {
     let obtained = 0;
     let total = 0;
-    if (!(sec.requiresAvailabilityCheck && sec.isAvailable === "no")) {
-      sec.fields.forEach((f) => {
-        obtained += Number(f.obtainedPoints) || 0;
-        total += Number(f.maxPoints) || 0;
-      });
+    const isNA = Boolean(sec.requiresAvailabilityCheck && sec.isAvailable === "no");
+    if (!isNA) {
+      if (sec.isRepeatable && sec.rows && sec.rows.length > 0) {
+        sec.rows.forEach((row) => {
+          (row.fields || []).forEach((f) => {
+            if (f.isAvailable === "no") return;
+            obtained += (f.maxPoints > 0) ? Math.min(Number(f.obtainedPoints) || 0, f.maxPoints) : (Number(f.obtainedPoints) || 0);
+            total += Number(f.maxPoints) || 0;
+          });
+        });
+      } else if (sec.fields) {
+        sec.fields.forEach((f) => {
+          if (f.isAvailable === "no") return;
+          obtained += (f.maxPoints > 0) ? Math.min(Number(f.obtainedPoints) || 0, f.maxPoints) : (Number(f.obtainedPoints) || 0);
+          total += Number(f.maxPoints) || 0;
+        });
+      }
     }
     const percentage = total > 0 ? (obtained / total) * 100 : 0;
-    const weightedScore = (percentage * sec.weightage) / 100;
-    return { obtained, total, percentage, weightedScore };
+    const weightedScore = (percentage * (Number(sec.weightage) || 0)) / 100;
+    return { obtained, total, percentage, weightedScore, isNA, weightage: Number(sec.weightage) || 0 };
   });
-  const finalPercentage = scored.reduce((s, x) => s + x.weightedScore, 0);
+
+  const applicableWeightage = scored
+    .filter((x) => !x.isNA)
+    .reduce((sum, x) => sum + x.weightage, 0);
+
+  const finalWeightedScore = scored
+    .filter((x) => !x.isNA)
+    .reduce((sum, x) => sum + x.weightedScore, 0);
+
+  const finalPercentage = applicableWeightage > 0
+    ? (finalWeightedScore / applicableWeightage) * 100
+    : 0;
 
   /* ------------------------------ submit -------------------------------- */
   const handleSubmit = async () => {

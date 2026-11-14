@@ -357,9 +357,26 @@ const AuditReportV2 = () => {
               <p className="text-xs font-extrabold text-red-700 uppercase mt-2 bg-red-100 px-3 py-1 rounded-full">
                 Grade: {auditData?.overallGrade || 'N/A'}
               </p>
-              <p className="text-xs font-bold text-red-400 uppercase mt-2">
-                {auditData?.finalPercentage?.toFixed(2)}%
-              </p>
+              {(() => {
+                const rawSum = auditData?.sections
+                  ?.filter(s => !(s.requiresAvailabilityCheck && s.isAvailable === 'no'))
+                  .reduce((sum, s) => sum + (Number(s.weightedScore) || 0), 0) || 0;
+                const appWt = auditData?.applicableWeightage !== undefined && auditData?.applicableWeightage !== null
+                  ? auditData.applicableWeightage
+                  : (auditData?.sections?.filter(s => !(s.requiresAvailabilityCheck && s.isAvailable === 'no')).reduce((sum, s) => sum + (Number(s.weightage) || 0), 0) || 100);
+                const showRaw = appWt < 100 && Math.abs(rawSum - (auditData?.finalPercentage || 0)) > 0.01;
+
+                return (
+                  <p className="text-xs font-bold text-red-500 uppercase mt-2">
+                    {auditData?.finalPercentage?.toFixed(2)}%
+                    {showRaw && (
+                      <span className="text-slate-400 font-normal ml-1">
+                        ({rawSum.toFixed(2)}%)
+                      </span>
+                    )}
+                  </p>
+                );
+              })()}
             </div>
 
             <div className="flex flex-col justify-center bg-slate-50 border-2 border-slate-200 rounded-xl p-5">
@@ -379,18 +396,53 @@ const AuditReportV2 = () => {
                     {auditData?.sections?.reduce((acc, sec) => acc + (sec.obtainedScore || 0), 0)} / {auditData?.sections?.reduce((acc, sec) => acc + (sec.totalScore || 0), 0)} pts
                   </span>
                 </div>
-                <div className="flex justify-between">
-                  <span>Weighted Sum:</span>
-                  <span className="font-semibold text-slate-800">
-                    {auditData?.finalPercentage?.toFixed(2)}%
-                  </span>
-                </div>
-                <div className="flex justify-between">
-                  <span>Overall Rating:</span>
-                  <span className="font-semibold text-slate-800">
-                    ({auditData?.finalPercentage?.toFixed(2)}% / 100) * 5 = {auditData?.overallRating || 0}
-                  </span>
-                </div>
+                {(() => {
+                  const rawWeightedSum = auditData?.sections
+                    ?.filter(s => !(s.requiresAvailabilityCheck && s.isAvailable === 'no'))
+                    .reduce((sum, s) => sum + (Number(s.weightedScore) || 0), 0) || 0;
+                  const applicableWt = auditData?.applicableWeightage !== undefined && auditData?.applicableWeightage !== null
+                    ? auditData.applicableWeightage
+                    : (auditData?.sections?.filter(s => !(s.requiresAvailabilityCheck && s.isAvailable === 'no')).reduce((sum, s) => sum + (Number(s.weightage) || 0), 0) || 100);
+                  const isNormalized = applicableWt > 0 && applicableWt < 100;
+
+                  return (
+                    <>
+                      <div className="flex justify-between">
+                        <span>Weighted Sum:</span>
+                        <span className="font-semibold text-slate-800">
+                          {rawWeightedSum.toFixed(2)}%
+                        </span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span>Applicable Weightage:</span>
+                        <span className="font-semibold text-slate-800">
+                          {applicableWt}%
+                        </span>
+                      </div>
+                      {isNormalized ? (
+                        <div className="flex justify-between">
+                          <span>Final Score:</span>
+                          <span className="font-semibold text-slate-800">
+                            ({rawWeightedSum.toFixed(2)}% / {applicableWt}) * 100 = {auditData?.finalPercentage?.toFixed(2)}%
+                          </span>
+                        </div>
+                      ) : (
+                        <div className="flex justify-between">
+                          <span>Final Score:</span>
+                          <span className="font-semibold text-slate-800">
+                            {auditData?.finalPercentage?.toFixed(2)}%
+                          </span>
+                        </div>
+                      )}
+                      <div className="flex justify-between">
+                        <span>Overall Rating:</span>
+                        <span className="font-semibold text-slate-800">
+                          ({auditData?.finalPercentage?.toFixed(2)}% / 100) * 5 = {auditData?.overallRating || 0}
+                        </span>
+                      </div>
+                    </>
+                  );
+                })()}
               </div>
             </div>
           </div>
@@ -433,19 +485,36 @@ const AuditReportV2 = () => {
                       </tr>
                     );
                   })}
-                  <tr className="bg-slate-50 font-bold border-t border-slate-200">
-                    <td className="py-3 px-4 text-sm text-slate-800">Total / Overall</td>
-                    <td className="py-3 px-4 text-sm text-slate-800">
-                      {auditData?.sections?.reduce((sum, s) => sum + (s.obtainedScore || 0), 0)} / {auditData?.sections?.reduce((sum, s) => sum + (s.totalScore || 0), 0)} pts
-                    </td>
-                    <td className="py-3 px-4 text-sm text-slate-800">—</td>
-                    <td className="py-3 px-4 text-sm text-slate-800">
-                      {auditData?.sections?.reduce((sum, s) => sum + (s.weightage || 0), 0)}%
-                    </td>
-                    <td className="py-3 px-4 text-sm font-extrabold text-red-600">
-                      {auditData?.finalPercentage?.toFixed(2)}%
-                    </td>
-                  </tr>
+                  {(() => {
+                    const rawWeightedSum = auditData?.sections
+                      ?.filter(s => !(s.requiresAvailabilityCheck && s.isAvailable === 'no'))
+                      .reduce((sum, s) => sum + (Number(s.weightedScore) || 0), 0) || 0;
+                    const applicableWt = auditData?.applicableWeightage !== undefined && auditData?.applicableWeightage !== null
+                      ? auditData.applicableWeightage
+                      : (auditData?.sections?.filter(s => !(s.requiresAvailabilityCheck && s.isAvailable === 'no')).reduce((sum, s) => sum + (Number(s.weightage) || 0), 0) || 100);
+                    const showRaw = applicableWt < 100 && Math.abs(rawWeightedSum - (auditData?.finalPercentage || 0)) > 0.01;
+
+                    return (
+                      <tr className="bg-slate-50 font-bold border-t border-slate-200">
+                        <td className="py-3 px-4 text-sm text-slate-800">Total / Overall</td>
+                        <td className="py-3 px-4 text-sm text-slate-800">
+                          {auditData?.sections?.reduce((sum, s) => sum + (s.obtainedScore || 0), 0)} / {auditData?.sections?.reduce((sum, s) => sum + (s.totalScore || 0), 0)} pts
+                        </td>
+                        <td className="py-3 px-4 text-sm text-slate-800">—</td>
+                        <td className="py-3 px-4 text-sm text-slate-800">
+                          {applicableWt}%
+                        </td>
+                        <td className="py-3 px-4 text-sm font-extrabold text-red-600">
+                          {auditData?.finalPercentage?.toFixed(2)}%
+                          {showRaw && (
+                            <span className="text-xs font-semibold text-slate-500 ml-1.5">
+                              ({rawWeightedSum.toFixed(2)}%)
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })()}
                 </tbody>
               </table>
             </div>
