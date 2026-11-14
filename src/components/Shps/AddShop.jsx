@@ -29,7 +29,6 @@ const AddShop = () => {
       onBoardingDate: "",
       renewalDate: "",
       fssiCertificateNo: "",
-      fssiRenewalDate:"",
       commercialAgree: null,
       gstCertificate: null,
     }
@@ -74,7 +73,6 @@ const AddShop = () => {
         location: "",
         onBoardingDate: "",
         renewalDate: "",
-        fssiRenewalDate:"",
         fssiCertificateNo: "",
         commercialAgree: null,
         gstCertificate: null,
@@ -127,7 +125,7 @@ const AddShop = () => {
             {/* Shop Name */}
             <div>
               <label className={labelClass} htmlFor="shopName">Shop Name <span className="text-[#da251d]">*</span></label>
-              <input id="shopName" type="text" value={formData.shopName} onChange={handleChange} disabled={isView} required className={inputClass} placeholder="e.g. Chitra Coffee Bar - Main Branch" />
+              <input id="shopName" type="text" value={formData.shopName} onChange={handleChange} disabled={isView} required className={inputClass} placeholder="e.g. Chitra Coffee - Main Branch" />
             </div>
 
             {/* Owner Name */}
@@ -249,12 +247,6 @@ const AddShop = () => {
             <div>
               <label className={labelClass} htmlFor="fssiCertificateNo">FSSI Certificate Number</label>
               <input id="fssiCertificateNo" type="text" value={formData.fssiCertificateNo} onChange={handleChange} disabled={isView} className={inputClass} placeholder="Enter FSSI certificate number" />
-            </div>
-
-            {/* FSSI Renewal Date */}
-            <div>
-              <label className={labelClass} htmlFor="fssiRenewalDate">FSSI Renewal Date</label>
-              <input id="fssiRenewalDate" type="date" disabled={isView} value={(formData.fssiRenewalDate || "").slice(0, 10)} onChange={handleChange} className={inputClass} />
             </div>
 
             {/* Commercial Agreement Upload */}

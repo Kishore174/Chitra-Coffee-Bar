@@ -47,6 +47,8 @@ import {
   FaMedal,
   FaUserCheck,
   FaUserTimes,
+  FaUsers,
+  FaUserShield,
   FaCalendarCheck,
   FaShieldAlt,
   FaTasks,
@@ -81,10 +83,33 @@ const Dashboard = () => {
   const [activeTab, setActiveTab] = useState('overview');
 
   // Filter States
-  const [dateRange, setDateRange] = useState('month'); // 'today' | 'week' | 'month' | '30d'
+  const [dateRange, setDateRange] = useState('month'); // 'today' | 'week' | 'month' | '30d' | 'custom'
+  const [customStartDate, setCustomStartDate] = useState(
+    dayjs().subtract(7, 'day').format('YYYY-MM-DD')
+  );
+  const [customEndDate, setCustomEndDate] = useState(
+    dayjs().format('YYYY-MM-DD')
+  );
+  const [appliedCustomDates, setAppliedCustomDates] = useState({
+    startDate: dayjs().subtract(7, 'day').format('YYYY-MM-DD'),
+    endDate: dayjs().format('YYYY-MM-DD'),
+  });
   const [selectedRoute, setSelectedRoute] = useState('');
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
+
+  const isCustomDateInvalid = useMemo(() => {
+    if (!customStartDate || !customEndDate) return true;
+    return dayjs(customStartDate).isAfter(dayjs(customEndDate));
+  }, [customStartDate, customEndDate]);
+
+  const hasUnappliedCustomChanges = useMemo(() => {
+    return (
+      dateRange === 'custom' &&
+      (customStartDate !== appliedCustomDates.startDate ||
+        customEndDate !== appliedCustomDates.endDate)
+    );
+  }, [dateRange, customStartDate, customEndDate, appliedCustomDates]);
 
   // Search & Filter within Tab
   const [auditSearchQuery, setAuditSearchQuery] = useState('');
@@ -112,13 +137,14 @@ const Dashboard = () => {
   const [avgDurationMinutes, setAvgDurationMinutes] = useState(0);
   const [signatures, setSignatures] = useState({ owner: 0, employee: 0 });
   const [healthSegments, setHealthSegments] = useState({ pinnacle: 0, healthy: 0, watchlist: 0, critical: 0 });
-  const [fssaiBreakdown, setFssaiBreakdown] = useState({ expired: 0, urgent15d: 0, warning30d: 0 });
   const [pmInsights, setPmInsights] = useState([]);
   const [isFeedClosed, setIsFeedClosed] = useState(false);
   const [dismissedInsightIds, setDismissedInsightIds] = useState([]);
 
   const visibleInsights = useMemo(() => {
-    return pmInsights.filter((insight) => !dismissedInsightIds.includes(insight.id));
+    return pmInsights
+      .filter((insight) => !dismissedInsightIds.includes(insight.id))
+      .filter((insight) => !insight.id.startsWith('fssai'));
   }, [pmInsights, dismissedInsightIds]);
 
   const [gradeDistribution, setGradeDistribution] = useState({ 'A+': 0, 'A': 0, 'B': 0, 'C': 0, 'D': 0 });
@@ -131,9 +157,12 @@ const Dashboard = () => {
   const [leastShops, setLeastShops] = useState([]);
   const [auditorPerformance, setAuditorPerformance] = useState([]);
   const [expiredOutlets, setExpiredOutlets] = useState([]);
-  const [fssaiAlerts, setFssaiAlerts] = useState([]);
   const [commercialAlerts, setCommercialAlerts] = useState([]);
   const [expiredModal, setExpiredModal] = useState({ isOpen: false, shopData: null });
+  const [criticalShopsList, setCriticalShopsList] = useState([]);
+  const [isCriticalModalOpen, setIsCriticalModalOpen] = useState(false);
+  const [criticalSearchQuery, setCriticalSearchQuery] = useState('');
+  const [criticalFilterTab, setCriticalFilterTab] = useState('all');
 
   // Workforce & Attendance
   const [attendanceSummary, setAttendanceSummary] = useState({
@@ -142,8 +171,11 @@ const Dashboard = () => {
     absentToday: 0,
     onLeaveToday: 0,
     attendanceRate: 0,
-    todayAttendanceList: []
+    todayAttendanceList: [],
+    roleBreakdown: null,
   });
+  const [attendanceRoleFilter, setAttendanceRoleFilter] = useState('all');
+  const [attendanceSearchQuery, setAttendanceSearchQuery] = useState('');
 
   // Complaints & SLA
   const [complaintsSummary, setComplaintsSummary] = useState({
@@ -158,75 +190,106 @@ const Dashboard = () => {
   });
 
   // Fetch Dashboard Data
-  const fetchDashboardData = useCallback(async (range = dateRange, routeId = selectedRoute) => {
-    if (!user) return;
-    setIsLoading(true);
-    try {
-      const params = {
-        range,
-        ...(routeId ? { routeId } : {})
-      };
-      const response =
-        user.role === 'super-admin'
-          ? await getDashboardAdmin(params)
-          : await getDashboardAuditor(user._id, params);
+  const fetchDashboardData = useCallback(
+    async (
+      range = dateRange,
+      routeId = selectedRoute,
+      customDates = appliedCustomDates
+    ) => {
+      if (!user) return;
+      setIsLoading(true);
+      try {
+        const params = {
+          range,
+          ...(routeId ? { routeId } : {}),
+          ...(range === 'custom' && customDates.startDate && customDates.endDate
+            ? {
+                startDate: customDates.startDate,
+                endDate: customDates.endDate,
+              }
+            : {}),
+        };
+        const response =
+          user.role === 'super-admin'
+            ? await getDashboardAdmin(params)
+            : await getDashboardAuditor(user._id, params);
 
-      if (response && response.data) {
-        const d = response.data;
-        setRoutesCount(d.routesCount || 0);
-        setRoutesList(d.routesList || []);
-        setAuditorsCount(d.auditorsCount || 0);
-        setShopCount(d.shopsCount || 0);
-        setAuditsCount(d.totalAudits || 0);
-        setPendingCount(d.pendingAudit || 0);
-        setCompletedCount(d.completedAudits || 0);
-        setInProgressCount(d.inProgressAudits || 0);
-        setPendingApprovalCount(d.pendingApprovalAudits || 0);
+        if (response && response.data) {
+          const d = response.data;
+          setRoutesCount(d.routesCount || 0);
+          setRoutesList(d.routesList || []);
+          setAuditorsCount(d.auditorsCount || 0);
+          setShopCount(d.shopsCount || 0);
+          setAuditsCount(d.totalAudits || 0);
+          setPendingCount(d.pendingAudit || 0);
+          setCompletedCount(d.completedAudits || 0);
+          setInProgressCount(d.inProgressAudits || 0);
+          setPendingApprovalCount(d.pendingApprovalAudits || 0);
 
-        setTopShops(d.topRatedShops || []);
-        setLeastShops(d.leastRatedShops || []);
-        setAuditorPerformance(d.auditorPerformance || []);
-        setExpiredOutlets(d.expiredProductsOutlets || []);
-        setFssaiAlerts(d.fssaiAlerts || []);
-        setCommercialAlerts(d.commercialAlerts || []);
-        setFssaiBreakdown(d.fssaiBreakdown || { expired: 0, urgent15d: 0, warning30d: 0 });
+          setTopShops(d.topRatedShops || []);
+          setLeastShops(d.leastRatedShops || []);
+          setAuditorPerformance(d.auditorPerformance || []);
+          setExpiredOutlets(d.expiredProductsOutlets || []);
+          setCommercialAlerts(d.commercialAlerts || []);
+          setCriticalShopsList(d.criticalShops || []);
 
-        setAvgScore(d.avgScore || 0);
-        setAvgPercentage(d.avgPercentage || 0);
-        setPassRate(d.passRate || 0);
-        setPassCount(d.passCount || 0);
-        setCriticalRiskRate(d.criticalRiskRate || 0);
-        setCriticalRiskCount(d.criticalRiskCount || 0);
-        setCoverageRate(d.coverageRate || 0);
-        setUniqueShopsAudited(d.uniqueShopsAudited || 0);
-        setAvgDurationMinutes(d.avgDurationMinutes || 0);
-        setSignatures(d.signatures || { owner: 0, employee: 0 });
-        setHealthSegments(d.healthSegments || { pinnacle: 0, healthy: 0, watchlist: 0, critical: 0 });
-        setPmInsights(d.pmInsights || []);
+          setAvgScore(d.avgScore || 0);
+          setAvgPercentage(d.avgPercentage || 0);
+          setPassRate(d.passRate || 0);
+          setPassCount(d.passCount || 0);
+          setCriticalRiskRate(d.criticalRiskRate || 0);
+          setCriticalRiskCount(d.criticalRiskCount || 0);
+          setCoverageRate(d.coverageRate || 0);
+          setUniqueShopsAudited(d.uniqueShopsAudited || 0);
+          setAvgDurationMinutes(d.avgDurationMinutes || 0);
+          setSignatures(d.signatures || { owner: 0, employee: 0 });
+          setHealthSegments(d.healthSegments || { pinnacle: 0, healthy: 0, watchlist: 0, critical: 0 });
+          setPmInsights(d.pmInsights || []);
 
-        setGradeDistribution(d.gradeDistribution || { 'A+': 0, 'A': 0, 'B': 0, 'C': 0, 'D': 0 });
-        setSectionPerformance(d.sectionPerformance || []);
-        setAuditTrend(d.auditTrend || []);
-        setRecentAudits(d.recentAudits || []);
+          setGradeDistribution(d.gradeDistribution || { 'A+': 0, 'A': 0, 'B': 0, 'C': 0, 'D': 0 });
+          setSectionPerformance(d.sectionPerformance || []);
+          setAuditTrend(d.auditTrend || []);
+          setRecentAudits(d.recentAudits || []);
 
-        if (d.attendanceSummary) setAttendanceSummary(d.attendanceSummary);
-        if (d.complaintsSummary) setComplaintsSummary(d.complaintsSummary);
+          if (d.attendanceSummary) setAttendanceSummary(d.attendanceSummary);
+          if (d.complaintsSummary) setComplaintsSummary(d.complaintsSummary);
+        }
+      } catch (err) {
+        console.error('Error fetching dashboard data:', err);
+      } finally {
+        setIsLoading(false);
+        setIsRefreshing(false);
       }
-    } catch (err) {
-      console.error('Error fetching dashboard data:', err);
-    } finally {
-      setIsLoading(false);
-      setIsRefreshing(false);
-    }
-  }, [user, dateRange, selectedRoute]);
+    },
+    [user, dateRange, selectedRoute, appliedCustomDates]
+  );
 
   useEffect(() => {
-    fetchDashboardData(dateRange, selectedRoute);
-  }, [fetchDashboardData, dateRange, selectedRoute]);
+    fetchDashboardData(dateRange, selectedRoute, appliedCustomDates);
+  }, [fetchDashboardData, dateRange, selectedRoute, appliedCustomDates]);
 
   const handleRefresh = () => {
     setIsRefreshing(true);
-    fetchDashboardData(dateRange, selectedRoute);
+    fetchDashboardData(dateRange, selectedRoute, appliedCustomDates);
+  };
+
+  const handleRangeChange = (newRange) => {
+    setDateRange(newRange);
+    if (newRange === 'custom') {
+      setAppliedCustomDates({
+        startDate: customStartDate,
+        endDate: customEndDate,
+      });
+    }
+  };
+
+  const handleApplyCustomDates = (e) => {
+    if (e) e.preventDefault();
+    if (isCustomDateInvalid) return;
+    setAppliedCustomDates({
+      startDate: customStartDate,
+      endDate: customEndDate,
+    });
   };
 
   const getDaysLeft = (dateStr) => {
@@ -234,19 +297,169 @@ const Dashboard = () => {
     return dayjs(dateStr).diff(dayjs(), 'day');
   };
 
-  const visibleFssai = useMemo(() => {
-    return [...fssaiAlerts].sort((a, b) => new Date(a.fssiRenewalDate) - new Date(b.fssiRenewalDate));
-  }, [fssaiAlerts]);
-
   const visibleCommercial = useMemo(() => {
     return [...commercialAlerts].sort((a, b) => new Date(a.renewalDate) - new Date(b.renewalDate));
   }, [commercialAlerts]);
 
   const totalUrgentAlerts =
-    fssaiBreakdown.expired +
-    fssaiBreakdown.urgent15d +
     expiredOutlets.length +
     (complaintsSummary.overdue || 0);
+
+  // Comprehensive Critical Shops consolidation
+  const allCriticalShops = useMemo(() => {
+    const map = new Map();
+
+    (criticalShopsList || []).forEach((s) => {
+      if (s && s._id) {
+        map.set(s._id.toString(), { ...s });
+      }
+    });
+
+    (leastShops || []).forEach((s) => {
+      if (s && s._id && (s.averageRating < 3.0 || map.size === 0)) {
+        const id = s._id.toString();
+        if (!map.has(id) && s.averageRating < 3.5) {
+          map.set(id, {
+            _id: s._id,
+            shopName: s.shopName,
+            district: s.district || '',
+            address: s.address || '',
+            phone: s.phone || '',
+            averageRating: s.averageRating,
+            grade: s.averageRating < 2.0 ? 'D' : 'C',
+            percentage: Math.round((s.averageRating / 5) * 100),
+            reason: 'Critical Quality Score (<60%)',
+            hasExpiredStock: false,
+          });
+        }
+      }
+    });
+
+    (expiredOutlets || []).forEach((eo) => {
+      if (eo && eo._id) {
+        const id = eo._id.toString();
+        if (map.has(id)) {
+          const item = map.get(id);
+          item.hasExpiredStock = true;
+          item.expiredCount = eo.count || (eo.expiredProducts?.length || 1);
+          item.expiredProducts = eo.expiredProducts || [];
+        } else {
+          map.set(id, {
+            _id: eo._id,
+            shopName: eo.shopName,
+            district: eo.district || '',
+            address: eo.address || '',
+            phone: eo.phone || '',
+            averageRating: eo.overallRating || null,
+            grade: eo.overallGrade || null,
+            percentage: eo.finalPercentage || null,
+            reason: 'Expired Stock Flagged',
+            hasExpiredStock: true,
+            expiredCount: eo.count || (eo.expiredProducts?.length || 1),
+            expiredProducts: eo.expiredProducts || [],
+            auditDate: eo.auditDate,
+          });
+        }
+      }
+    });
+
+    return Array.from(map.values());
+  }, [criticalShopsList, leastShops, expiredOutlets]);
+
+  // Filtered critical shops for modal search & tab
+  const filteredCriticalShops = useMemo(() => {
+    let list = allCriticalShops;
+
+    if (criticalFilterTab === 'score') {
+      list = list.filter((s) => s.averageRating !== null && s.averageRating !== undefined && s.averageRating < 3.0);
+    } else if (criticalFilterTab === 'expired') {
+      list = list.filter((s) => s.hasExpiredStock);
+    }
+
+    if (criticalSearchQuery.trim()) {
+      const q = criticalSearchQuery.toLowerCase();
+      list = list.filter(
+        (s) =>
+          (s.shopName || '').toLowerCase().includes(q) ||
+          (s.district || '').toLowerCase().includes(q) ||
+          (s.address || '').toLowerCase().includes(q) ||
+          (s.reason || '').toLowerCase().includes(q)
+      );
+    }
+
+    return list;
+  }, [allCriticalShops, criticalFilterTab, criticalSearchQuery]);
+
+  // Process and group today's attendance by roles
+  const attendanceRoleGroups = useMemo(() => {
+    const list = attendanceSummary.todayAttendanceList || [];
+
+    const getRoleKey = (item) => {
+      const rawRole = (item.auditor?.role || 'employee').toLowerCase().trim();
+      if (rawRole === 'auditor') return 'auditor';
+      if (rawRole === 'super-admin' || rawRole === 'admin') return 'super-admin';
+      return 'employee';
+    };
+
+    const auditors = list.filter((a) => getRoleKey(a) === 'auditor');
+    const employees = list.filter((a) => getRoleKey(a) === 'employee');
+    const admins = list.filter((a) => getRoleKey(a) === 'super-admin');
+
+    const filteredList = list.filter((a) => {
+      const matchesRole =
+        attendanceRoleFilter === 'all' || getRoleKey(a) === attendanceRoleFilter;
+      const query = attendanceSearchQuery.trim().toLowerCase();
+      const matchesSearch =
+        !query ||
+        (a.auditor?.name && a.auditor.name.toLowerCase().includes(query)) ||
+        (a.auditor?.designation && a.auditor.designation.toLowerCase().includes(query)) ||
+        (a.auditor?.department && a.auditor.department.toLowerCase().includes(query));
+      return matchesRole && matchesSearch;
+    });
+
+    return {
+      all: list,
+      filtered: filteredList,
+      auditors,
+      employees,
+      admins,
+      counts: {
+        all: list.length,
+        auditor: auditors.length,
+        employee: employees.length,
+        'super-admin': admins.length,
+      },
+    };
+  }, [attendanceSummary.todayAttendanceList, attendanceRoleFilter, attendanceSearchQuery]);
+
+  // Export Critical Shops CSV
+  const handleExportCriticalShopsCSV = () => {
+    const rows = [
+      ['CHITRA COFFEE - CRITICAL OUTLETS LIST'],
+      [`Generated On`, dayjs().format('YYYY-MM-DD HH:mm:ss')],
+      [`Total Flagged Outlets`, filteredCriticalShops.length],
+      [''],
+      ['SHOP NAME', 'DISTRICT / ADDRESS', 'AVG RATING (/5)', 'GRADE', 'COMPLIANCE %', 'EXPIRED STOCK?', 'PRIMARY REASON'],
+      ...filteredCriticalShops.map((s) => [
+        s.shopName || '—',
+        s.district || s.address || '—',
+        s.averageRating !== null && s.averageRating !== undefined ? s.averageRating : '—',
+        s.grade || '—',
+        s.percentage !== null && s.percentage !== undefined ? `${s.percentage}%` : '—',
+        s.hasExpiredStock ? `Yes (${s.expiredCount || 1} items)` : 'No',
+        s.reason || (s.hasExpiredStock ? 'Expired Stock' : 'Low Score (<60%)')
+      ])
+    ];
+
+    const csvContent = 'data:text/csv;charset=utf-8,' + rows.map((e) => e.join(',')).join('\n');
+    const encodedUri = encodeURI(csvContent);
+    const link = document.createElement('a');
+    link.setAttribute('href', encodedUri);
+    link.setAttribute('download', `CCB_Critical_Shops_${dayjs().format('YYYYMMDD_HHmmss')}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
 
   // Filtered recent audits for Tab 2
   const filteredRecentAudits = useMemo(() => {
@@ -262,10 +475,19 @@ const Dashboard = () => {
 
   // Export Executive Brief CSV
   const handleExportReportCSV = () => {
+    const rangeDisplay =
+      dateRange === 'custom'
+        ? `CUSTOM (${appliedCustomDates.startDate} to ${appliedCustomDates.endDate})`
+        : dateRange.toUpperCase();
+    const rangeSlug =
+      dateRange === 'custom'
+        ? `custom_${appliedCustomDates.startDate}_${appliedCustomDates.endDate}`
+        : dateRange;
+
     const rows = [
-      ['CHITRA COFFEE BAR - EXECUTIVE OPERATIONS BRIEF'],
+      ['CHITRA COFFEE - EXECUTIVE OPERATIONS BRIEF'],
       [`Generated On`, dayjs().format('YYYY-MM-DD HH:mm:ss')],
-      [`Selected Range`, dateRange.toUpperCase()],
+      [`Selected Range`, rangeDisplay],
       [`Selected Route`, selectedRoute ? (routesList.find(r => r._id === selectedRoute)?.name || selectedRoute) : 'All Routes'],
       [''],
       ['KEY OPERATIONAL METRICS', 'VALUE', 'BENCHMARK / TARGET'],
@@ -280,7 +502,6 @@ const Dashboard = () => {
       ['Auditors Present Today', `${attendanceSummary.presentToday} / ${attendanceSummary.totalEmployees}`, '90% Target'],
       ['Overdue Complaints SLA', complaintsSummary.overdue || 0, '0 Tolerance'],
       ['Expired Inventory Outlets', expiredOutlets.length, '0 Tolerance'],
-      ['Lapsed FSSAI Licenses', fssaiBreakdown.expired, '0 Tolerance'],
       [''],
       ['SECTION-WISE QUALITY COMPLIANCE'],
       ['Section Name', 'Average Compliance %', 'Status'],
@@ -304,7 +525,7 @@ const Dashboard = () => {
     const encodedUri = encodeURI(csvContent);
     const link = document.createElement('a');
     link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `CCB_Executive_Brief_${dateRange}_${dayjs().format('YYYYMMDD')}.csv`);
+    link.setAttribute('download', `CCB_Executive_Brief_${rangeSlug}_${dayjs().format('YYYYMMDD')}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -326,6 +547,86 @@ const Dashboard = () => {
     </ContentLoader>
   );
 
+  const renderAttendanceCard = (a, i) => {
+    const rawRole = (a.auditor?.role || 'employee').toLowerCase().trim();
+    let roleMeta = {
+      label: 'Employee',
+      badge: 'bg-amber-50 text-amber-700 border border-amber-200',
+      avatarBg: 'bg-amber-100 text-amber-800',
+    };
+    if (rawRole === 'auditor') {
+      roleMeta = {
+        label: 'Auditor',
+        badge: 'bg-blue-50 text-blue-700 border border-blue-200',
+        avatarBg: 'bg-blue-100 text-blue-800',
+      };
+    } else if (rawRole === 'super-admin' || rawRole === 'admin') {
+      roleMeta = {
+        label: 'Admin',
+        badge: 'bg-purple-50 text-purple-700 border border-purple-200',
+        avatarBg: 'bg-purple-100 text-purple-800',
+      };
+    }
+
+    const designationLine = [a.auditor?.designation, a.auditor?.department]
+      .filter(Boolean)
+      .join(' • ');
+
+    return (
+      <div
+        key={a._id || i}
+        className="p-2.5 rounded-lg border border-slate-200/80 bg-white hover:border-slate-300 hover:shadow-xs transition-all flex items-start gap-2.5"
+      >
+        {a.auditor?.profile ? (
+          <img
+            src={a.auditor.profile}
+            alt=""
+            className="w-8 h-8 rounded-full object-cover border border-slate-200 shrink-0 mt-0.5"
+          />
+        ) : (
+          <div
+            className={`w-8 h-8 rounded-full ${roleMeta.avatarBg} font-semibold flex items-center justify-center text-xs shrink-0 mt-0.5`}
+          >
+            {a.auditor?.name?.charAt(0) || 'U'}
+          </div>
+        )}
+
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center justify-between gap-1">
+            <p className="text-xs font-semibold text-slate-800 truncate" title={a.auditor?.name}>
+              {a.auditor?.name || 'Staff Member'}
+            </p>
+            <span className={`text-[9px] font-medium px-1.5 py-0.2 rounded-xs shrink-0 ${roleMeta.badge}`}>
+              {roleMeta.label}
+            </span>
+          </div>
+
+          {designationLine && (
+            <p className="text-[10px] text-slate-500 font-normal truncate mt-0.5" title={designationLine}>
+              {designationLine}
+            </p>
+          )}
+
+          <div className="flex items-center justify-between gap-1 mt-1.5 pt-1.5 border-t border-slate-100 text-[10px]">
+            <span className="text-slate-400 font-normal flex items-center gap-1">
+              <ClockIcon className="w-3 h-3 text-slate-400" />
+              In: {a.checkIn?.time ? dayjs(a.checkIn.time).format('hh:mm A') : '—'}
+            </span>
+            <span
+              className={`inline-flex items-center px-1.5 py-0.2 rounded-xs text-[9px] font-medium ${
+                a.status === 'checked-out'
+                  ? 'bg-slate-100 text-slate-700'
+                  : 'bg-emerald-100 text-emerald-800'
+              }`}
+            >
+              {a.status}
+            </span>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
   return (
     <div className="min-h-screen poppins-regular text-slate-700 text-xs pb-10">
       
@@ -340,7 +641,7 @@ const Dashboard = () => {
             </span>
           </div>
           <h1 className="text-lg sm:text-xl font-semibold text-slate-800 tracking-tight mt-0.5">
-            Chitra Coffee Bar Operations
+            Chitra Coffee Operations
           </h1>
           <p className="text-[11px] text-slate-400 mt-0.5 font-normal">
             Network quality governance, hygiene benchmark, franchise risk mitigation, and SLA tracking.
@@ -373,10 +674,11 @@ const Dashboard = () => {
               { id: 'week', label: '7 Days' },
               { id: 'month', label: 'This Month' },
               { id: '30d', label: '30 Days' },
+              { id: 'custom', label: 'Custom' },
             ].map((p) => (
               <button
                 key={p.id}
-                onClick={() => setDateRange(p.id)}
+                onClick={() => handleRangeChange(p.id)}
                 className={`px-2.5 py-1 rounded transition-all text-xs ${
                   dateRange === p.id
                     ? 'bg-red-600 text-white shadow-xs font-medium'
@@ -387,6 +689,73 @@ const Dashboard = () => {
               </button>
             ))}
           </div>
+
+          {/* Custom Date Range Picker Toolbar */}
+          {dateRange === 'custom' && (
+            <div className="flex flex-wrap items-center gap-1.5 bg-slate-50 p-1 rounded-md border border-slate-200 text-xs">
+              <div className="flex items-center gap-1 pl-1 text-slate-500">
+                <CalendarIcon className="w-3.5 h-3.5 text-red-600" />
+                <span className="text-[11px] font-medium text-slate-600">From</span>
+              </div>
+              <input
+                type="date"
+                value={customStartDate}
+                max={customEndDate || undefined}
+                onChange={(e) => setCustomStartDate(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') handleApplyCustomDates(e);
+                }}
+                className={`bg-white text-slate-700 text-xs px-2 py-1 rounded border outline-none font-medium transition-colors ${
+                  isCustomDateInvalid
+                    ? 'border-rose-400 focus:ring-1 focus:ring-rose-500'
+                    : 'border-slate-200 focus:ring-1 focus:ring-red-500'
+                }`}
+                title="Start Date"
+              />
+              <span className="text-[11px] font-medium text-slate-400">To</span>
+              <input
+                type="date"
+                value={customEndDate}
+                min={customStartDate || undefined}
+                onChange={(e) => setCustomEndDate(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') handleApplyCustomDates(e);
+                }}
+                className={`bg-white text-slate-700 text-xs px-2 py-1 rounded border outline-none font-medium transition-colors ${
+                  isCustomDateInvalid
+                    ? 'border-rose-400 focus:ring-1 focus:ring-rose-500'
+                    : 'border-slate-200 focus:ring-1 focus:ring-red-500'
+                }`}
+                title="End Date"
+              />
+              <button
+                type="button"
+                onClick={handleApplyCustomDates}
+                disabled={!customStartDate || !customEndDate || isCustomDateInvalid}
+                className={`px-2.5 py-1 text-white text-xs font-medium rounded shadow-xs transition-all flex items-center gap-1 ${
+                  hasUnappliedCustomChanges
+                    ? 'bg-red-600 hover:bg-red-700 ring-2 ring-red-400 ring-offset-1 animate-pulse'
+                    : 'bg-red-600 hover:bg-red-700 disabled:bg-slate-300 disabled:cursor-not-allowed'
+                }`}
+                title="Apply Custom Date Filter"
+              >
+                <span>Apply</span>
+              </button>
+
+              {isCustomDateInvalid ? (
+                <span className="text-[10px] text-rose-600 font-medium px-1 flex items-center gap-0.5">
+                  <ExclamationCircleIcon className="w-3 h-3 text-rose-500" />
+                  Invalid range
+                </span>
+              ) : (
+                appliedCustomDates.startDate && appliedCustomDates.endDate && (
+                  <span className="hidden md:inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium text-slate-500">
+                    ({dayjs(appliedCustomDates.startDate).format('DD MMM')} – {dayjs(appliedCustomDates.endDate).format('DD MMM')})
+                  </span>
+                )
+              )}
+            </div>
+          )}
 
           {/* Restore / Toggle Feed if closed or partially dismissed */}
           {(isFeedClosed || dismissedInsightIds.length > 0) && pmInsights.length > 0 && (
@@ -687,8 +1056,9 @@ const Dashboard = () => {
 
                 {/* 3. Critical Non-Compliance Risk */}
                 <div
-                  onClick={() => setActiveTab('quality')}
-                  className="bg-white p-3 rounded-lg border border-slate-200 shadow-xs hover:shadow-sm transition-shadow relative overflow-hidden group cursor-pointer"
+                  onClick={() => setIsCriticalModalOpen(true)}
+                  className="bg-white p-3 rounded-lg border border-slate-200 shadow-xs hover:shadow-sm hover:border-rose-300 transition-all relative overflow-hidden group cursor-pointer"
+                  title="Click to view critical shop list popup"
                 >
                   <div className="flex items-center justify-between">
                     <span className="text-[10px] font-medium text-slate-400 uppercase tracking-wider">Critical Risk (C/D)</span>
@@ -707,8 +1077,9 @@ const Dashboard = () => {
                         className="h-full bg-rose-500"
                       ></div>
                     </div>
-                    <p className="text-[10px] text-slate-400 mt-1 font-normal">
-                      {healthSegments.critical} outlets scoring below 60%
+                    <p className="text-[10px] text-slate-400 mt-1 flex items-center justify-between font-normal">
+                      <span>{healthSegments.critical} outlets scoring &lt; 60%</span>
+                      <span className="text-rose-600 font-medium group-hover:underline">View List &rarr;</span>
                     </p>
                   </div>
                 </div>
@@ -759,7 +1130,7 @@ const Dashboard = () => {
                       ></div>
                     </div>
                     <p className="text-[10px] text-slate-400 mt-1 truncate font-normal">
-                      {expiredOutlets.length} Expired • {fssaiBreakdown.expired} Lapsed FSSAI
+                      {expiredOutlets.length} Expired Stock Outlets • {complaintsSummary.overdue || 0} Overdue SLA
                     </p>
                   </div>
                 </div>
@@ -821,13 +1192,20 @@ const Dashboard = () => {
               </div>
 
               {/* Critical Intervention */}
-              <div className="p-2.5 rounded-md bg-rose-50/60 border border-rose-200 flex items-center justify-between">
+              <div
+                onClick={() => setIsCriticalModalOpen(true)}
+                className="p-2.5 rounded-md bg-rose-50/60 border border-rose-200 flex items-center justify-between cursor-pointer hover:bg-rose-100/70 hover:border-rose-300 transition-all group"
+                title="Click to view critical shop list popup"
+              >
                 <div>
                   <span className="text-[10px] font-medium uppercase tracking-wider text-rose-800">Critical Action</span>
                   <h4 className="text-base font-semibold text-rose-950 mt-0.5">{healthSegments.critical} Outlets</h4>
-                  <p className="text-[9px] text-rose-700 mt-0.5 font-normal">Score &lt; 3.0 / 5 (&lt;60%)</p>
+                  <p className="text-[9px] text-rose-700 mt-0.5 font-normal flex items-center gap-1">
+                    <span>Score &lt; 3.0 / 5 (&lt;60%)</span>
+                    <span className="font-semibold underline group-hover:text-rose-950">View List &rarr;</span>
+                  </p>
                 </div>
-                <span className="w-6 h-6 rounded-full bg-rose-200 text-rose-900 font-medium flex items-center justify-center text-[10px]">
+                <span className="w-6 h-6 rounded-full bg-rose-200 text-rose-900 font-medium flex items-center justify-center text-[10px] group-hover:scale-105 transition-transform">
                   C/D
                 </span>
               </div>
@@ -1073,9 +1451,15 @@ const Dashboard = () => {
                     Needs Attention (Lowest Rated)
                   </h2>
                 </div>
-                <span className="text-[10px] text-rose-700 font-medium bg-rose-50 px-2 py-0.2 rounded-full">
-                  Priority Action
-                </span>
+                <button
+                  type="button"
+                  onClick={() => setIsCriticalModalOpen(true)}
+                  className="text-[10px] text-rose-700 hover:text-rose-900 font-medium bg-rose-50 hover:bg-rose-100 border border-rose-200 px-2 py-0.5 rounded-full transition-colors flex items-center gap-1 cursor-pointer"
+                  title="Click to view critical shop list popup"
+                >
+                  <span>Priority Action</span>
+                  <ChevronRightIcon className="w-2.5 h-2.5" />
+                </button>
               </div>
 
               {leastShops.length > 0 ? (
@@ -1412,27 +1796,34 @@ const Dashboard = () => {
         <div className="space-y-4">
           {/* Compliance Matrix Summary Cards */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div className="bg-rose-50 border border-rose-200 p-3 rounded-lg flex items-center justify-between">
+            <div
+              onClick={() => setIsCriticalModalOpen(true)}
+              className="bg-rose-50 border border-rose-200 p-3 rounded-lg flex items-center justify-between cursor-pointer hover:bg-rose-100/60 hover:border-rose-300 transition-all group"
+              title="Click to view critical shop list popup"
+            >
               <div>
                 <span className="text-[10px] font-medium text-rose-700 uppercase tracking-wider">Critical Non-Compliant Outlets</span>
                 <h3 className="text-lg sm:text-xl font-semibold text-rose-900 mt-0.5">
-                  {expiredOutlets.length + fssaiBreakdown.expired}
+                  {expiredOutlets.length}
                 </h3>
-                <p className="text-[10px] text-rose-600 mt-0.5 font-normal">{expiredOutlets.length} expired stock • {fssaiBreakdown.expired} lapsed FSSAI</p>
+                <p className="text-[10px] text-rose-600 mt-0.5 font-normal flex items-center gap-1">
+                  <span>{expiredOutlets.length} outlets flagged for expired inventory</span>
+                  <span className="font-semibold underline group-hover:text-rose-900">&bull; View Outlets &rarr;</span>
+                </p>
               </div>
-              <FaExclamationTriangle className="w-5 h-5 text-rose-500 opacity-80" />
+              <FaExclamationTriangle className="w-5 h-5 text-rose-500 opacity-80 group-hover:scale-110 transition-transform" />
             </div>
 
             <div className="bg-amber-50 border border-amber-200 p-3 rounded-lg flex items-center justify-between">
               <div>
-                <span className="text-[10px] font-medium text-amber-700 uppercase tracking-wider">License Expirations (30 Days)</span>
+                <span className="text-[10px] font-medium text-amber-700 uppercase tracking-wider">Commercial Expirations (30 Days)</span>
                 <h3 className="text-lg sm:text-xl font-semibold text-amber-900 mt-0.5">
-                  {fssaiBreakdown.urgent15d + fssaiBreakdown.warning30d + visibleCommercial.filter(s => {
+                  {visibleCommercial.filter(s => {
                     const d = getDaysLeft(s.renewalDate);
                     return d !== null && d >= 0 && d <= 30;
                   }).length}
                 </h3>
-                <p className="text-[10px] text-amber-600 mt-0.5 font-normal">Renewals due within the next month</p>
+                <p className="text-[10px] text-amber-600 mt-0.5 font-normal">Commercial agreements due within the next month</p>
               </div>
               <ClockIcon className="w-5 h-5 text-amber-500 opacity-80" />
             </div>
@@ -1441,9 +1832,9 @@ const Dashboard = () => {
               <div>
                 <span className="text-[10px] font-medium text-emerald-700 uppercase tracking-wider">Fully Compliant Outlets</span>
                 <h3 className="text-lg sm:text-xl font-semibold text-emerald-900 mt-0.5">
-                  {Math.max(0, shopCount - expiredOutlets.length - fssaiBreakdown.expired)}
+                  {Math.max(0, shopCount - expiredOutlets.length)}
                 </h3>
-                <p className="text-[10px] text-emerald-600 mt-0.5 font-normal">Zero critical safety & regulatory violations</p>
+                <p className="text-[10px] text-emerald-600 mt-0.5 font-normal">Zero critical safety & commercial violations</p>
               </div>
               <ShieldCheckIcon className="w-5 h-5 text-emerald-500 opacity-80" />
             </div>
@@ -1504,105 +1895,53 @@ const Dashboard = () => {
             )}
           </div>
 
-          {/* FSSAI & Commercial Licenses Watchlist */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            {/* FSSAI Licenses */}
-            <div className="bg-white border border-slate-200 rounded-lg shadow-xs p-3.5">
-              <div className="flex items-center justify-between mb-2.5 border-b border-slate-100 pb-2">
-                <div className="flex items-center gap-1.5">
-                  <FaExclamationTriangle className="text-amber-500 w-3 h-3" />
-                  <h2 className="text-xs font-semibold text-slate-800 uppercase tracking-wider">
-                    FSSAI Certificate Status
-                  </h2>
-                </div>
-                <span className="text-[10px] bg-amber-100 text-amber-800 px-2 py-0.2 rounded-full font-medium">
-                  {visibleFssai.length} Alerts
-                </span>
+          {/* Commercial Agreements Watchlist */}
+          <div className="bg-white border border-slate-200 rounded-lg shadow-xs p-3.5">
+            <div className="flex items-center justify-between mb-2.5 border-b border-slate-100 pb-2">
+              <div className="flex items-center gap-1.5">
+                <FaShieldAlt className="text-blue-500 w-3 h-3" />
+                <h2 className="text-xs font-semibold text-slate-800 uppercase tracking-wider">
+                  Commercial Agreement Watchlist
+                </h2>
               </div>
-
-              {visibleFssai.length > 0 ? (
-                <div className="space-y-1.5 max-h-72 overflow-y-auto pr-1 custom-scrollbar">
-                  {visibleFssai.map((shop) => {
-                    const days = getDaysLeft(shop.fssiRenewalDate);
-                    const isExpired = days !== null && days < 0;
-                    return (
-                      <div
-                        key={shop._id}
-                        onClick={() => navigate('/addshop', { state: { shop, isEdit: true } })}
-                        className={`flex items-center justify-between p-2 rounded-md border transition-colors cursor-pointer ${
-                          isExpired ? 'bg-rose-50/40 border-rose-200 hover:bg-rose-50' : 'bg-slate-50 border-slate-100 hover:bg-amber-50/40'
-                        }`}
-                      >
-                        <div className="min-w-0 pr-1.5">
-                          <p className="text-xs font-normal text-slate-800 truncate">{shop.shopName}</p>
-                          <p className="text-[10px] text-slate-400 mt-0.5 font-normal">
-                            Renewal: {dayjs(shop.fssiRenewalDate).format('DD MMM YYYY')}
-                          </p>
-                        </div>
-                        <span
-                          className={`text-[9px] font-medium px-1.5 py-0.2 rounded whitespace-nowrap ${
-                            isExpired ? 'bg-rose-100 text-rose-800' : 'bg-amber-100 text-amber-800'
-                          }`}
-                        >
-                          {isExpired ? `Expired ${Math.abs(days)}d ago` : `${days}d left`}
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
-              ) : (
-                <p className="text-xs text-slate-400 p-3 text-center font-normal">All shops have valid FSSAI licenses.</p>
-              )}
+              <span className="text-[10px] bg-blue-100 text-blue-800 px-2 py-0.2 rounded-full font-medium">
+                {visibleCommercial.length} Alerts
+              </span>
             </div>
 
-            {/* Commercial Agreements */}
-            <div className="bg-white border border-slate-200 rounded-lg shadow-xs p-3.5">
-              <div className="flex items-center justify-between mb-2.5 border-b border-slate-100 pb-2">
-                <div className="flex items-center gap-1.5">
-                  <FaShieldAlt className="text-blue-500 w-3 h-3" />
-                  <h2 className="text-xs font-semibold text-slate-800 uppercase tracking-wider">
-                    Commercial Agreement Watchlist
-                  </h2>
-                </div>
-                <span className="text-[10px] bg-blue-100 text-blue-800 px-2 py-0.2 rounded-full font-medium">
-                  {visibleCommercial.length} Alerts
-                </span>
-              </div>
-
-              {visibleCommercial.length > 0 ? (
-                <div className="space-y-1.5 max-h-72 overflow-y-auto pr-1 custom-scrollbar">
-                  {visibleCommercial.map((shop) => {
-                    const days = getDaysLeft(shop.renewalDate);
-                    const isExpired = days !== null && days < 0;
-                    return (
-                      <div
-                        key={shop._id}
-                        onClick={() => navigate('/addshop', { state: { shop, isEdit: true } })}
-                        className={`flex items-center justify-between p-2 rounded-md border transition-colors cursor-pointer ${
-                          isExpired ? 'bg-rose-50/40 border-rose-200 hover:bg-rose-50' : 'bg-slate-50 border-slate-100 hover:bg-blue-50/40'
+            {visibleCommercial.length > 0 ? (
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5 max-h-80 overflow-y-auto pr-1 custom-scrollbar">
+                {visibleCommercial.map((shop) => {
+                  const days = getDaysLeft(shop.renewalDate);
+                  const isExpired = days !== null && days < 0;
+                  return (
+                    <div
+                      key={shop._id}
+                      onClick={() => navigate('/addshop', { state: { shop, isEdit: true } })}
+                      className={`flex items-center justify-between p-2.5 rounded-md border transition-colors cursor-pointer ${
+                        isExpired ? 'bg-rose-50/40 border-rose-200 hover:bg-rose-50' : 'bg-slate-50 border-slate-100 hover:bg-blue-50/40'
+                      }`}
+                    >
+                      <div className="min-w-0 pr-1.5">
+                        <p className="text-xs font-medium text-slate-800 truncate">{shop.shopName}</p>
+                        <p className="text-[10px] text-slate-400 mt-0.5 font-normal">
+                          Renewal: {dayjs(shop.renewalDate).format('DD MMM YYYY')}
+                        </p>
+                      </div>
+                      <span
+                        className={`text-[9px] font-medium px-1.5 py-0.2 rounded whitespace-nowrap ${
+                          isExpired ? 'bg-rose-100 text-rose-800' : 'bg-blue-100 text-blue-800'
                         }`}
                       >
-                        <div className="min-w-0 pr-1.5">
-                          <p className="text-xs font-normal text-slate-800 truncate">{shop.shopName}</p>
-                          <p className="text-[10px] text-slate-400 mt-0.5 font-normal">
-                            Renewal: {dayjs(shop.renewalDate).format('DD MMM YYYY')}
-                          </p>
-                        </div>
-                        <span
-                          className={`text-[9px] font-medium px-1.5 py-0.2 rounded whitespace-nowrap ${
-                            isExpired ? 'bg-rose-100 text-rose-800' : 'bg-blue-100 text-blue-800'
-                          }`}
-                        >
-                          {isExpired ? `Expired ${Math.abs(days)}d ago` : `${days}d left`}
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
-              ) : (
-                <p className="text-xs text-slate-400 p-3 text-center font-normal">No commercial agreement renewals due soon.</p>
-              )}
-            </div>
+                        {isExpired ? `Expired ${Math.abs(days)}d ago` : `${days}d left`}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <p className="text-xs text-slate-400 p-3 text-center font-normal">No commercial agreement renewals due soon.</p>
+            )}
           </div>
         </div>
       )}
@@ -1732,13 +2071,21 @@ const Dashboard = () => {
             <div className="bg-white p-3 rounded-lg border border-slate-200 shadow-xs">
               <span className="text-[10px] font-medium text-slate-400 uppercase tracking-wider">Total Field Personnel</span>
               <h3 className="text-lg sm:text-xl font-semibold text-slate-800 mt-0.5">{attendanceSummary.totalEmployees || auditorsCount}</h3>
-              <p className="text-[10px] text-slate-400 mt-0.5 font-normal">Auditors & employees</p>
+              <p className="text-[10px] text-slate-500 mt-0.5 font-normal truncate">
+                {attendanceSummary.roleBreakdown
+                  ? `Auditors: ${attendanceSummary.roleBreakdown.auditor?.total || 0} • Staff: ${attendanceSummary.roleBreakdown.employee?.total || 0}`
+                  : 'Auditors & employees'}
+              </p>
             </div>
 
             <div className="bg-emerald-50 border border-emerald-200 p-3 rounded-lg">
               <span className="text-[10px] font-medium text-emerald-700 uppercase tracking-wider">Present Today</span>
               <h3 className="text-lg sm:text-xl font-semibold text-emerald-900 mt-0.5">{attendanceSummary.presentToday}</h3>
-              <p className="text-[10px] text-emerald-600 mt-0.5 font-normal">Attendance: {attendanceSummary.attendanceRate}%</p>
+              <p className="text-[10px] text-emerald-700 mt-0.5 font-normal truncate">
+                {attendanceSummary.roleBreakdown
+                  ? `Auditors: ${attendanceRoleGroups.counts.auditor} • Staff: ${attendanceRoleGroups.counts.employee}`
+                  : `Attendance: ${attendanceSummary.attendanceRate}%`}
+              </p>
             </div>
 
             <div className="bg-amber-50 border border-amber-200 p-3 rounded-lg">
@@ -1830,42 +2177,197 @@ const Dashboard = () => {
             </div>
           </div>
 
-          {/* Today's Live Attendance Feed */}
+          {/* Today's Live Attendance Feed - Divided by Roles */}
           <div className="bg-white p-3.5 rounded-lg border border-slate-200 shadow-xs">
-            <div className="flex items-center justify-between mb-2.5 border-b border-slate-100 pb-2">
-              <h2 className="text-xs font-semibold text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
-                <FaUserCheck className="text-emerald-600 w-3.5 h-3.5" /> Today's Field Attendance & Clock-in Log
-              </h2>
-              <Link to="/attendance-management" className="text-xs text-red-600 hover:text-red-800 font-medium">
-                Manage Attendance &rarr;
-              </Link>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 mb-3 border-b border-slate-100 pb-2.5">
+              <div>
+                <h2 className="text-xs font-semibold text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
+                  <FaUserCheck className="text-emerald-600 w-3.5 h-3.5" /> Today's Field Attendance & Clock-in Log
+                </h2>
+                <p className="text-[10px] text-slate-400 font-normal mt-0.5">
+                  Live workforce punch-ins divided across operational roles
+                </p>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <Link to="/attendance-management" className="text-xs text-red-600 hover:text-red-800 font-medium">
+                  Manage Attendance &rarr;
+                </Link>
+              </div>
             </div>
 
-            {attendanceSummary.todayAttendanceList && attendanceSummary.todayAttendanceList.length > 0 ? (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-                {attendanceSummary.todayAttendanceList.map((a, i) => (
-                  <div key={i} className="p-2.5 rounded-md border border-slate-100 bg-slate-50 flex items-center gap-2">
-                    {a.auditor?.profile ? (
-                      <img src={a.auditor.profile} alt="" className="w-7 h-7 rounded-full object-cover border" />
-                    ) : (
-                      <div className="w-7 h-7 rounded-full bg-slate-200 text-slate-600 font-medium flex items-center justify-center text-[10px]">
-                        {a.auditor?.name?.charAt(0) || 'A'}
-                      </div>
-                    )}
-                    <div className="min-w-0 flex-1">
-                      <p className="text-xs font-medium text-slate-800 truncate">{a.auditor?.name || 'Auditor'}</p>
-                      <p className="text-[9px] text-slate-400 font-normal">
-                        In: {a.checkIn?.time ? dayjs(a.checkIn.time).format('hh:mm A') : '—'}
-                      </p>
-                      <span className="inline-block mt-0.5 text-[8px] font-normal px-1 py-0.2 rounded bg-emerald-100 text-emerald-800">
-                        {a.status}
+            {/* Role Filter Tabs & Quick Search */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0">
+                <button
+                  type="button"
+                  onClick={() => setAttendanceRoleFilter('all')}
+                  className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors flex items-center gap-1 cursor-pointer ${
+                    attendanceRoleFilter === 'all'
+                      ? 'bg-slate-800 text-white shadow-2xs'
+                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                  }`}
+                >
+                  <span>All Roles</span>
+                  <span className={`text-[10px] px-1.5 py-0.2 rounded-full ${
+                    attendanceRoleFilter === 'all' ? 'bg-slate-700 text-white' : 'bg-slate-200 text-slate-700'
+                  }`}>
+                    {attendanceRoleGroups.counts.all}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setAttendanceRoleFilter('auditor')}
+                  className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors flex items-center gap-1 cursor-pointer ${
+                    attendanceRoleFilter === 'auditor'
+                      ? 'bg-blue-600 text-white shadow-2xs'
+                      : 'bg-blue-50 text-blue-700 hover:bg-blue-100'
+                  }`}
+                >
+                  <FaUserCheck className="w-3 h-3" />
+                  <span>Auditors</span>
+                  <span className={`text-[10px] px-1.5 py-0.2 rounded-full ${
+                    attendanceRoleFilter === 'auditor' ? 'bg-blue-700 text-white' : 'bg-blue-200/70 text-blue-800'
+                  }`}>
+                    {attendanceRoleGroups.counts.auditor}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setAttendanceRoleFilter('employee')}
+                  className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors flex items-center gap-1 cursor-pointer ${
+                    attendanceRoleFilter === 'employee'
+                      ? 'bg-amber-600 text-white shadow-2xs'
+                      : 'bg-amber-50 text-amber-800 hover:bg-amber-100'
+                  }`}
+                >
+                  <FaUsers className="w-3 h-3" />
+                  <span>Employees</span>
+                  <span className={`text-[10px] px-1.5 py-0.2 rounded-full ${
+                    attendanceRoleFilter === 'employee' ? 'bg-amber-700 text-white' : 'bg-amber-200/70 text-amber-900'
+                  }`}>
+                    {attendanceRoleGroups.counts.employee}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setAttendanceRoleFilter('super-admin')}
+                  className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors flex items-center gap-1 cursor-pointer ${
+                    attendanceRoleFilter === 'super-admin'
+                      ? 'bg-purple-600 text-white shadow-2xs'
+                      : 'bg-purple-50 text-purple-700 hover:bg-purple-100'
+                  }`}
+                >
+                  <FaUserShield className="w-3 h-3" />
+                  <span>Admins</span>
+                  <span className={`text-[10px] px-1.5 py-0.2 rounded-full ${
+                    attendanceRoleFilter === 'super-admin' ? 'bg-purple-700 text-white' : 'bg-purple-200/70 text-purple-900'
+                  }`}>
+                    {attendanceRoleGroups.counts['super-admin']}
+                  </span>
+                </button>
+              </div>
+
+              {/* Quick Search inside Attendance Feed */}
+              {attendanceRoleGroups.counts.all > 0 && (
+                <div className="relative w-full sm:w-56">
+                  <MagnifyingGlassIcon className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={attendanceSearchQuery}
+                    onChange={(e) => setAttendanceSearchQuery(e.target.value)}
+                    placeholder="Search staff, role, dept..."
+                    className="w-full pl-8 pr-2.5 py-1 text-xs border border-slate-200 rounded-md bg-slate-50 focus:bg-white focus:outline-hidden focus:border-red-500 text-slate-800 placeholder-slate-400"
+                  />
+                  {attendanceSearchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setAttendanceSearchQuery('')}
+                      className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                    >
+                      <XMarkIcon className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Attendance Cards Grid / Grouped Sections */}
+            {attendanceRoleGroups.counts.all === 0 ? (
+              <p className="text-xs text-slate-400 p-6 text-center font-normal">
+                No attendance check-ins logged yet today.
+              </p>
+            ) : attendanceRoleGroups.filtered.length === 0 ? (
+              <p className="text-xs text-slate-400 p-6 text-center font-normal">
+                No matching staff found for the selected filter & search criteria.
+              </p>
+            ) : attendanceRoleFilter === 'all' && !attendanceSearchQuery ? (
+              /* Grouped View by Role when All Roles is selected */
+              <div className="space-y-4">
+                {/* 1. Field Auditors */}
+                {attendanceRoleGroups.auditors.length > 0 && (
+                  <div>
+                    <div className="flex items-center justify-between mb-2 pb-1 border-b border-blue-100">
+                      <span className="flex items-center gap-1.5 text-xs font-semibold text-blue-900 uppercase tracking-wider">
+                        <FaUserCheck className="text-blue-600 w-3.5 h-3.5" />
+                        Field Auditors
+                      </span>
+                      <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-blue-100 text-blue-800">
+                        {attendanceRoleGroups.auditors.length} Present
                       </span>
                     </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                      {attendanceRoleGroups.auditors.map((a, i) => renderAttendanceCard(a, i))}
+                    </div>
                   </div>
-                ))}
+                )}
+
+                {/* 2. Store Employees */}
+                {attendanceRoleGroups.employees.length > 0 && (
+                  <div>
+                    <div className="flex items-center justify-between mb-2 pb-1 border-b border-amber-100">
+                      <span className="flex items-center gap-1.5 text-xs font-semibold text-amber-900 uppercase tracking-wider">
+                        <FaUsers className="text-amber-600 w-3.5 h-3.5" />
+                        Store & Operations Employees
+                      </span>
+                      <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-amber-100 text-amber-900">
+                        {attendanceRoleGroups.employees.length} Present
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                      {attendanceRoleGroups.employees.map((a, i) => renderAttendanceCard(a, i))}
+                    </div>
+                  </div>
+                )}
+
+                {/* 3. Admins / Management */}
+                {attendanceRoleGroups.admins.length > 0 && (
+                  <div>
+                    <div className="flex items-center justify-between mb-2 pb-1 border-b border-purple-100">
+                      <span className="flex items-center gap-1.5 text-xs font-semibold text-purple-900 uppercase tracking-wider">
+                        <FaUserShield className="text-purple-600 w-3.5 h-3.5" />
+                        Management & Administrators
+                      </span>
+                      <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-purple-100 text-purple-900">
+                        {attendanceRoleGroups.admins.length} Present
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                      {attendanceRoleGroups.admins.map((a, i) => renderAttendanceCard(a, i))}
+                    </div>
+                  </div>
+                )}
               </div>
             ) : (
-              <p className="text-xs text-slate-400 p-3 text-center font-normal">No attendance check-ins logged yet today.</p>
+              /* Flat Filtered Grid when a specific role is selected or when searching */
+              <div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                  {attendanceRoleGroups.filtered.map((a, i) => renderAttendanceCard(a, i))}
+                </div>
+              </div>
             )}
           </div>
         </div>
@@ -1942,6 +2444,25 @@ const Dashboard = () => {
                           )}
                         </div>
                         <p className="text-xs text-slate-600 mt-0.5 font-normal">{c.complaint}</p>
+                        {(c.brand || c.product || c.expiryDate) && (
+                          <div className="flex flex-wrap items-center gap-1.5 mt-1 text-[10px]">
+                            {c.brand?.name && (
+                              <span className="px-1.5 py-0.5 bg-amber-100/80 text-amber-800 rounded font-medium">
+                                {c.brand.name}
+                              </span>
+                            )}
+                            {c.product?.name && (
+                              <span className="font-medium text-slate-700">
+                                {c.product.name}
+                              </span>
+                            )}
+                            {c.expiryDate && (
+                              <span className={`font-normal ${new Date(c.expiryDate) < new Date() ? 'text-rose-600 font-semibold' : 'text-slate-500'}`}>
+                                (Exp: {dayjs(c.expiryDate).format('DD MMM YYYY')})
+                              </span>
+                            )}
+                          </div>
+                        )}
                         <p className="text-[9px] text-slate-400 mt-0.5 font-normal">
                           Logged by: {c.registeredBy?.name || 'Staff'} • Date: {dayjs(c.complaintDate).format('DD MMM YYYY')} • Target: {dayjs(c.targetDate).format('DD MMM YYYY')}
                         </p>
@@ -2010,6 +2531,231 @@ const Dashboard = () => {
               >
                 Close
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── Critical Shop List Modal ── */}
+      {isCriticalModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-3 sm:p-4 animate-in fade-in duration-150">
+          <div className="bg-white rounded-xl max-w-2xl w-full shadow-2xl overflow-hidden border border-slate-200 flex flex-col max-h-[88vh] animate-in zoom-in-95 duration-150">
+            {/* Modal Header */}
+            <div className="px-4 py-3 border-b border-rose-100 bg-gradient-to-r from-rose-50 to-red-50 flex justify-between items-center">
+              <div className="flex items-center gap-2">
+                <span className="p-1.5 rounded-md bg-rose-600 text-white shadow-2xs">
+                  <FaExclamationTriangle className="w-4 h-4" />
+                </span>
+                <div>
+                  <div className="flex items-center gap-1.5">
+                    <h3 className="text-sm font-semibold text-slate-800">Critical Outlets Watchlist</h3>
+                    <span className="text-[10px] font-medium px-2 py-0.2 rounded-full bg-rose-100 text-rose-800 border border-rose-200">
+                      {filteredCriticalShops.length} Outlets
+                    </span>
+                  </div>
+                  <p className="text-[10px] text-slate-500 font-normal mt-0.5">
+                    Outlets with low quality ratings (&lt;60%) or critical inventory violations
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsCriticalModalOpen(false);
+                  setCriticalSearchQuery('');
+                  setCriticalFilterTab('all');
+                }}
+                className="text-slate-400 hover:text-slate-700 bg-white/80 hover:bg-white rounded-full p-1.5 shadow-2xs transition-colors cursor-pointer"
+                aria-label="Close modal"
+              >
+                <XMarkIcon className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Modal Search & Filter Toolbar */}
+            <div className="px-4 py-2.5 border-b border-slate-100 bg-slate-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="relative flex-1">
+                <MagnifyingGlassIcon className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  placeholder="Search critical outlets by name, district, or address..."
+                  value={criticalSearchQuery}
+                  onChange={(e) => setCriticalSearchQuery(e.target.value)}
+                  className="w-full pl-8 pr-3 py-1.5 text-xs bg-white rounded-md border border-slate-200 outline-none focus:ring-1 focus:ring-rose-500 font-normal"
+                />
+                {criticalSearchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setCriticalSearchQuery('')}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 text-xs"
+                  >
+                    ✕
+                  </button>
+                )}
+              </div>
+
+              <div className="flex items-center gap-1 bg-white p-0.5 rounded-md border border-slate-200 text-xs font-normal">
+                {[
+                  { id: 'all', label: `All (${allCriticalShops.length})` },
+                  { id: 'score', label: `Low Score (${allCriticalShops.filter((s) => s.averageRating !== null && s.averageRating !== undefined && s.averageRating < 3.0).length})` },
+                  { id: 'expired', label: `Expired Stock (${allCriticalShops.filter((s) => s.hasExpiredStock).length})` },
+                ].map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setCriticalFilterTab(tab.id)}
+                    className={`px-2 py-1 rounded text-[11px] font-medium transition-all ${
+                      criticalFilterTab === tab.id
+                        ? 'bg-rose-600 text-white shadow-2xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Modal Body: List of Critical Shops */}
+            <div className="p-4 overflow-y-auto space-y-2 flex-1 custom-scrollbar">
+              {filteredCriticalShops.length > 0 ? (
+                filteredCriticalShops.map((shop) => (
+                  <div
+                    key={shop._id}
+                    className="p-3 rounded-lg border border-slate-200 hover:border-rose-300 bg-white hover:bg-rose-50/20 transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs group"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <h4 className="text-xs font-semibold text-slate-800 truncate group-hover:text-rose-900 transition-colors">
+                          {shop.shopName}
+                        </h4>
+                        {shop.grade && (
+                          <span
+                            className={`text-[9px] font-bold px-1.5 py-0.2 rounded ${
+                              shop.grade === 'D'
+                                ? 'bg-rose-100 text-rose-800 border border-rose-300'
+                                : 'bg-amber-100 text-amber-800 border border-amber-300'
+                            }`}
+                          >
+                            Grade {shop.grade}
+                          </span>
+                        )}
+                        {shop.hasExpiredStock && (
+                          <span className="text-[9px] font-semibold px-1.5 py-0.2 rounded bg-purple-100 text-purple-800 border border-purple-200">
+                            Expired Stock ({shop.expiredCount || 1})
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 mt-1 text-[11px] text-slate-400 font-normal">
+                        {(shop.district || shop.address) && (
+                          <span className="flex items-center gap-1 text-slate-500">
+                            <MapPinIcon className="w-3 h-3 text-slate-400" />
+                            <span className="truncate max-w-xs">{shop.district ? `${shop.district} • ` : ''}{shop.address || ''}</span>
+                          </span>
+                        )}
+                        {shop.phone && (
+                          <span className="text-slate-400 font-mono text-[10px]">📞 {shop.phone}</span>
+                        )}
+                      </div>
+
+                      {/* Primary Flag Reason */}
+                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                        {shop.averageRating !== null && shop.averageRating !== undefined && (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-medium text-rose-700 bg-rose-50 border border-rose-200/80 px-1.5 py-0.5 rounded">
+                            <FaStar className="w-2.5 h-2.5 text-amber-500" />
+                            <span>Rating: {shop.averageRating} / 5</span>
+                            {shop.percentage !== null && shop.percentage !== undefined && (
+                              <span className="text-slate-400">({shop.percentage}%)</span>
+                            )}
+                          </span>
+                        )}
+                        {shop.hasExpiredStock && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setIsCriticalModalOpen(false);
+                              setExpiredModal({ isOpen: true, shopData: shop });
+                            }}
+                            className="inline-flex items-center gap-1 text-[10px] font-medium text-purple-700 bg-purple-50 hover:bg-purple-100 border border-purple-200/80 px-1.5 py-0.5 rounded cursor-pointer transition-colors"
+                          >
+                            <span>Inspect {shop.expiredCount || 1} Expired Items &rarr;</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Action Buttons */}
+                    <div className="flex items-center gap-1.5 self-end sm:self-center shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsCriticalModalOpen(false);
+                          navigate(`/myshop/${shop._id}`);
+                        }}
+                        className="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-medium rounded-md transition-colors cursor-pointer"
+                        title="View Audit History for this shop"
+                      >
+                        History
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsCriticalModalOpen(false);
+                          navigate('/addshop', { state: { shop, isEdit: true } });
+                        }}
+                        className="px-2.5 py-1.5 bg-rose-600 hover:bg-rose-700 text-white text-xs font-medium rounded-md shadow-xs transition-colors flex items-center gap-1 cursor-pointer"
+                        title="Inspect & Edit Shop details"
+                      >
+                        <span>Inspect</span>
+                        <ChevronRightIcon className="w-3 h-3" />
+                      </button>
+                    </div>
+                  </div>
+                ))
+              ) : (
+                <div className="py-10 text-center text-slate-400">
+                  <CheckCircleIcon className="w-10 h-10 text-emerald-500 mx-auto mb-2 opacity-80" />
+                  <h4 className="text-xs font-semibold text-slate-700">No Critical Outlets Found</h4>
+                  <p className="text-[11px] text-slate-400 mt-0.5">
+                    {criticalSearchQuery
+                      ? `No stores matching "${criticalSearchQuery}"`
+                      : 'All evaluated outlets currently meet the minimum operational benchmark.'}
+                  </p>
+                </div>
+              )}
+            </div>
+
+            {/* Modal Footer */}
+            <div className="px-4 py-3 border-t border-slate-100 bg-slate-50 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <span className="text-[11px] text-slate-500 font-normal">
+                Displaying <span className="font-semibold text-slate-700">{filteredCriticalShops.length}</span> of {allCriticalShops.length} critical stores
+              </span>
+
+              <div className="flex items-center gap-2">
+                {filteredCriticalShops.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleExportCriticalShopsCSV}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium transition-colors shadow-2xs cursor-pointer"
+                  >
+                    <ArrowDownTrayIcon className="w-3.5 h-3.5 text-slate-500" />
+                    <span>Export CSV</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsCriticalModalOpen(false);
+                    setCriticalSearchQuery('');
+                    setCriticalFilterTab('all');
+                  }}
+                  className="px-4 py-1.5 bg-slate-800 hover:bg-slate-900 text-white rounded-md text-xs font-medium transition-colors shadow-xs cursor-pointer"
+                >
+                  Close
+                </button>
+              </div>
             </div>
           </div>
         </div>

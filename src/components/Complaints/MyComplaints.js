@@ -73,7 +73,9 @@ const MyComplaints = () => {
   const filteredComplaints = complaints.filter(comp =>
     comp.outlet?.shopName?.toLowerCase().includes(searchTerm.toLowerCase()) ||
     comp.complaint?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    comp.registeredBy?.name?.toLowerCase().includes(searchTerm.toLowerCase())
+    comp.registeredBy?.name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
+    comp.brand?.name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
+    comp.product?.name?.toLowerCase().includes(searchTerm.toLowerCase())
   );
 
   const totalPages = Math.ceil(filteredComplaints.length / ITEMS_PER_PAGE);
@@ -81,7 +83,7 @@ const MyComplaints = () => {
   const handlePageChange = (page) => setCurrentPage(page);
 
   const tableHeaders = [
-    '#', 'OUTLET', 'COMPLAINT', 'DATES', 'PERSONNEL', 'STATUS', 'CA/PA', 'REMARKS', 'ACTIONS'
+    '#', 'OUTLET', 'BRAND & PRODUCT', 'COMPLAINT', 'DATES', 'PERSONNEL', 'STATUS', 'CA/PA', 'REMARKS', 'ACTIONS'
   ];
 
   return (
@@ -146,6 +148,32 @@ const MyComplaints = () => {
                       </td>
                       <td className="px-6 py-5">
                         <div className="text-sm poppins-semibold text-gray-800">{item.outlet?.shopName || "-"}</div>
+                      </td>
+                      <td className="px-6 py-5">
+                        {item.brand || item.product ? (
+                          <div>
+                            {item.product?.name && (
+                              <div className="text-sm poppins-semibold text-gray-800">
+                                {item.product.name}
+                              </div>
+                            )}
+                            {item.brand?.name && (
+                              <span className="inline-block mt-0.5 px-2 py-0.5 bg-amber-50 text-amber-700 border border-amber-200 rounded text-xs poppins-medium">
+                                {item.brand.name}
+                              </span>
+                            )}
+                            {item.expiryDate && (
+                              <div className="text-xs text-gray-500 poppins-regular mt-1 flex items-center gap-1">
+                                <span>Exp:</span>
+                                <span className={new Date(item.expiryDate) < new Date() ? "text-red-600 font-semibold" : "text-gray-700"}>
+                                  {formatDate(item.expiryDate)}
+                                </span>
+                              </div>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="text-sm text-gray-400">-</span>
+                        )}
                       </td>
                       <td className="px-6 py-5">
                         <div className="text-sm text-gray-600 poppins-regular truncate max-w-[200px]" title={item.complaint}>
@@ -251,6 +279,26 @@ const MyComplaints = () => {
                   <span className="text-sm text-gray-400 poppins-medium">#{(currentPage - 1) * ITEMS_PER_PAGE + index + 1}</span>
                 </div>
 
+                {(item.brand || item.product) && (
+                  <div className="mb-3 p-2 bg-amber-50/70 border border-amber-200/80 rounded-lg flex flex-wrap items-center gap-2">
+                    {item.brand?.name && (
+                      <span className="px-2 py-0.5 bg-amber-100 text-amber-800 rounded text-xs poppins-medium">
+                        {item.brand.name}
+                      </span>
+                    )}
+                    {item.product?.name && (
+                      <span className="text-xs font-semibold text-gray-800">
+                        {item.product.name}
+                      </span>
+                    )}
+                    {item.expiryDate && (
+                      <span className={`text-xs ${new Date(item.expiryDate) < new Date() ? "text-red-600 font-semibold" : "text-gray-500"}`}>
+                        (Exp: {formatDate(item.expiryDate)})
+                      </span>
+                    )}
+                  </div>
+                )}
+
                 <div className="space-y-2 mt-4 text-sm">
                   <div>
                     <span className="text-gray-400 poppins-regular text-xs block mb-0.5">Complaint</span>
@@ -355,6 +403,29 @@ const MyComplaints = () => {
             </div>
             <div className="p-6 overflow-y-auto poppins-regular text-gray-700 space-y-4">
               <div><strong className="text-gray-900 block mb-1">Outlet:</strong> {viewComplaint.outlet?.shopName || "-"}</div>
+
+              {(viewComplaint.brand || viewComplaint.product || viewComplaint.expiryDate) && (
+                <div className="p-3 bg-amber-50/70 border border-amber-200/80 rounded-xl">
+                  <div className="text-xs font-semibold text-amber-800 uppercase tracking-wider mb-2">Brand & Product Information</div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-sm">
+                    <div>
+                      <span className="text-xs text-gray-500 block">Brand:</span>
+                      <span className="font-semibold text-gray-800">{viewComplaint.brand?.name || "-"}</span>
+                    </div>
+                    <div>
+                      <span className="text-xs text-gray-500 block">Product:</span>
+                      <span className="font-semibold text-gray-800">{viewComplaint.product?.name || "-"}</span>
+                    </div>
+                    <div>
+                      <span className="text-xs text-gray-500 block">Expiry Date:</span>
+                      <span className={`font-semibold ${viewComplaint.expiryDate && new Date(viewComplaint.expiryDate) < new Date() ? "text-red-600" : "text-gray-800"}`}>
+                        {viewComplaint.expiryDate ? formatDate(viewComplaint.expiryDate) : "-"}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              )}
+
               <div><strong className="text-gray-900 block mb-1">Complaint:</strong> {viewComplaint.complaint}</div>
               <div className="grid grid-cols-2 gap-4">
                 <div><strong className="text-gray-900 block mb-1">Complaint Date:</strong> {formatDate(viewComplaint.complaintDate)}</div>

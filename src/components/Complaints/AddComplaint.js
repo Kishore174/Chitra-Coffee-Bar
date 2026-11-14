@@ -6,6 +6,7 @@ import { MdArrowBack } from "react-icons/md";
 import { FaCommentMedical, FaInfoCircle, FaEdit } from "react-icons/fa";
 import { getAllAuditors } from "../../API/auditor";
 import { getAllShops } from "../../API/shop";
+import { getBrand, getProducts } from "../../API/settings";
 import { useAuth } from "../../context/AuthProvider";
 
 const AddComplaint = () => {
@@ -15,6 +16,9 @@ const AddComplaint = () => {
   const { user } = useAuth();
   const [formData, setFormData] = useState({
     outlet: "",
+    brand: "",
+    product: "",
+    expiryDate: "",
     complaint: "",
     complaintDate: new Date().toISOString().split('T')[0],
     registeredBy: user?._id || "",
@@ -29,15 +33,23 @@ const AddComplaint = () => {
   const [loading, setLoading] = useState(false);
   const [auditors, setAuditors] = useState([]);
   const [shops, setShops] = useState([]);
+  const [brands, setBrands] = useState([]);
+  const [allProducts, setAllProducts] = useState([]);
 
   useEffect(() => {
-    // Fetch auditors and shops
-    Promise.all([getAllAuditors(), getAllShops()]).then(([auditorsRes, shopsRes]) => {
+    // Fetch auditors, shops, brands, and products
+    Promise.all([getAllAuditors(), getAllShops(), getBrand(), getProducts()]).then(([auditorsRes, shopsRes, brandsRes, productsRes]) => {
       if (auditorsRes.success || auditorsRes.data) {
         setAuditors(auditorsRes.data || []);
       }
       if (shopsRes.success || shopsRes.data) {
         setShops(shopsRes.data || []);
+      }
+      if (brandsRes.success || brandsRes.data) {
+        setBrands(brandsRes.data || []);
+      }
+      if (productsRes.success || productsRes.data) {
+        setAllProducts(productsRes.data || []);
       }
     }).catch(err => {
       console.error("Failed to load select options", err);
@@ -49,6 +61,9 @@ const AddComplaint = () => {
         if (complaintData) {
           setFormData({
             outlet: complaintData.outlet?._id || complaintData.outlet || "",
+            brand: complaintData.brand?._id || complaintData.brand || "",
+            product: complaintData.product?._id || complaintData.product || "",
+            expiryDate: complaintData.expiryDate ? complaintData.expiryDate.split('T')[0] : "",
             complaint: complaintData.complaint || "",
             complaintDate: complaintData.complaintDate ? complaintData.complaintDate.split('T')[0] : "",
             registeredBy: complaintData.registeredBy?._id || complaintData.registeredBy || "",
@@ -69,6 +84,21 @@ const AddComplaint = () => {
   const handleChange = (e) => {
     setFormData({ ...formData, [e.target.name]: e.target.value });
   };
+
+  const handleBrandChange = (e) => {
+    const selectedBrand = e.target.value;
+    setFormData(prev => ({
+      ...prev,
+      brand: selectedBrand,
+      product: "", // Reset product when brand changes
+    }));
+  };
+
+  const filteredProducts = allProducts.filter(p => {
+    if (!formData.brand) return false;
+    const pBrandId = p.brand?._id || p.brand;
+    return pBrandId === formData.brand;
+  });
 
   const handleFileChange = (e) => {
     if (e.target.files) {
@@ -159,6 +189,43 @@ const AddComplaint = () => {
                 <option key={shop._id} value={shop._id}>{shop.shopName}</option>
               ))}
             </select>
+          </div>
+
+          <div>
+            <label className={labelClass}>Brand</label>
+            <select name="brand" value={formData.brand} onChange={handleBrandChange} className={inputClass}>
+              <option value="">Select brand (optional)...</option>
+              {brands.map(b => (
+                <option key={b._id} value={b._id}>{b.name}</option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className={labelClass}>Product</label>
+            <select
+              name="product"
+              value={formData.product}
+              onChange={handleChange}
+              disabled={!formData.brand}
+              className={inputClass}
+            >
+              <option value="">{formData.brand ? "Select product (optional)..." : "Select brand first..."}</option>
+              {filteredProducts.map(p => (
+                <option key={p._id} value={p._id}>{p.name}</option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className={labelClass}>Product Expiry Date</label>
+            <input
+              type="date"
+              name="expiryDate"
+              value={formData.expiryDate}
+              onChange={handleChange}
+              className={inputClass}
+            />
           </div>
 
           <div>
