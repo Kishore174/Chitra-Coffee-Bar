@@ -12,26 +12,29 @@ const AddShop = () => {
 
   const { shop, isEdit, isView } = location.state || {};
   const [formData, setFormData] = useState(
-    shop || {
-      shopName: "",
-      shopPhoto: "",
-      ownerName: "",
-      propertyType: "",
-      franchiseType: "",
-      phone: "",
-      email: "",
-      address: "",
-      district: "",
-      state: "",
-      pincode:'',
-      country: "",
-      location: "",
-      onBoardingDate: "",
-      renewalDate: "",
-      fssiCertificateNo: "",
-      commercialAgree: null,
-      gstCertificate: null,
-    }
+    shop
+      ? { ...shop, taluk: shop.taluk || "" }
+      : {
+          shopName: "",
+          shopPhoto: "",
+          ownerName: "",
+          propertyType: "",
+          franchiseType: "",
+          phone: "",
+          email: "",
+          address: "",
+          taluk: "",
+          district: "",
+          state: "",
+          pincode: "",
+          country: "",
+          location: "",
+          onBoardingDate: "",
+          renewalDate: "",
+          fssiCertificateNo: "",
+          commercialAgree: null,
+          gstCertificate: null,
+        }
   );
   const [loading, setLoading] = useState(false);
 
@@ -69,7 +72,11 @@ const AddShop = () => {
         phone: "",
         email: "",
         address: "",
-        pincode:'',
+        taluk: "",
+        district: "",
+        state: "",
+        pincode: "",
+        country: "",
         location: "",
         onBoardingDate: "",
         renewalDate: "",
@@ -176,6 +183,12 @@ const AddShop = () => {
             <div>
               <label className={labelClass} htmlFor="pincode">PinCode <span className="text-[#da251d]">*</span></label>
               <input id="pincode" type="number" value={formData.pincode} disabled={isView} required onChange={handleChange} className={inputClass} placeholder="e.g. 600001" />
+            </div>
+
+            {/* Taluk */}
+            <div>
+              <label className={labelClass} htmlFor="taluk">Taluk</label>
+              <input id="taluk" type="text" value={formData.taluk || ""} disabled={isView} onChange={handleChange} className={inputClass} placeholder="e.g. Tambaram" />
             </div>
 
             {/* District */}
