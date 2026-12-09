@@ -48,7 +48,8 @@ const emptyField = () => ({
   options: [emptyOption()],
 });
 
-const emptySection = () => ({
+const emptySection = (order = 1) => ({
+  order,
   sectionName: "",
   sectionKey: "",
   weightage: 0,
@@ -119,7 +120,14 @@ const AuditConfigBuilder = () => {
 
   const startEdit = (config) => {
     // deep clone so edits don't mutate the list until saved
-    setEditing(JSON.parse(JSON.stringify(config)));
+    const cloned = JSON.parse(JSON.stringify(config));
+    if (Array.isArray(cloned.sections)) {
+      cloned.sections.forEach((sec, idx) => {
+        if (!sec.order || sec.order <= 0) sec.order = idx + 1;
+      });
+      cloned.sections.sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0));
+    }
+    setEditing(cloned);
     setView("editor");
   };
 
@@ -151,17 +159,59 @@ const AuditConfigBuilder = () => {
   const addSection = () =>
     setEditing((prev) => ({
       ...prev,
-      sections: [...prev.sections, emptySection()],
+      sections: [...prev.sections, emptySection(prev.sections.length + 1)],
     }));
 
   const removeSection = (si) =>
-    setEditing((prev) => ({
-      ...prev,
-      sections: prev.sections.filter((_, i) => i !== si),
-    }));
+    setEditing((prev) => {
+      const remaining = prev.sections.filter((_, i) => i !== si);
+      const renumbered = remaining.map((sec, idx) => ({ ...sec, order: idx + 1 }));
+      return { ...prev, sections: renumbered };
+    });
+
+  const moveSectionUp = (si) => {
+    if (si === 0) return;
+    setEditing((prev) => {
+      const sections = [...prev.sections];
+      const temp = sections[si - 1];
+      sections[si - 1] = sections[si];
+      sections[si] = temp;
+      const renumbered = sections.map((sec, idx) => ({ ...sec, order: idx + 1 }));
+      return { ...prev, sections: renumbered };
+    });
+  };
+
+  const moveSectionDown = (si) => {
+    setEditing((prev) => {
+      const sections = [...prev.sections];
+      if (si === sections.length - 1) return prev;
+      const temp = sections[si + 1];
+      sections[si + 1] = sections[si];
+      sections[si] = temp;
+      const renumbered = sections.map((sec, idx) => ({ ...sec, order: idx + 1 }));
+      return { ...prev, sections: renumbered };
+    });
+  };
+
+  const sortByOrder = () => {
+    setEditing((prev) => {
+      const sorted = [...prev.sections].sort(
+        (a, b) => (Number(a.order) || 0) - (Number(b.order) || 0)
+      );
+      const renumbered = sorted.map((s, idx) => ({ ...s, order: idx + 1 }));
+      toast.success("Sections sorted and renumbered");
+      return { ...prev, sections: renumbered };
+    });
+  };
 
   const updateSection = (si, key, value) =>
     setEditing((prev) => {
+      if (key === "order") {
+        const valNum = Number(value) || 0;
+        const sections = [...prev.sections];
+        sections[si] = { ...sections[si], order: valNum };
+        return { ...prev, sections };
+      }
       if (key === "weightage") {
         const valNum = Number(value) || 0;
         if (valNum < 0) return prev;
@@ -290,34 +340,42 @@ const AuditConfigBuilder = () => {
     0
   );
 
-  const buildPayload = () => ({
-    name: editing.name.trim(),
-    description: editing.description,
-    isActive: editing.isActive,
-    sections: editing.sections.map((sec) => ({
-      sectionName: sec.sectionName,
-      sectionKey: sec.sectionKey || slugify(sec.sectionName),
-      weightage: Number(sec.weightage) || 0,
-      isRepeatable: !!sec.isRepeatable,
-      requiresAvailabilityCheck: !!sec.requiresAvailabilityCheck,
-      fields: sec.fields.map((f) => ({
-        label: f.label,
-        key: f.key || slugify(f.label),
-        type: f.type,
-        required: !!f.required,
-        requiresAvailabilityCheck: !!f.requiresAvailabilityCheck,
-        maxPoints: Number(f.maxPoints) || 0,
-        apiEndpoint: f.apiEndpoint || "",
-        options: TYPES_WITH_OPTIONS.includes(f.type)
-          ? (f.options || []).map((o) => ({
-            label: o.label,
-            value: o.value || slugify(o.label),
-            points: Number(o.points) || 0,
-          }))
-          : [],
+  const buildPayload = () => {
+    // Sort sections by order
+    const sorted = [...editing.sections].sort(
+      (a, b) => (Number(a.order) || 0) - (Number(b.order) || 0)
+    );
+
+    return {
+      name: editing.name.trim(),
+      description: editing.description,
+      isActive: editing.isActive,
+      sections: sorted.map((sec, idx) => ({
+        order: Number(sec.order) || (idx + 1),
+        sectionName: sec.sectionName,
+        sectionKey: sec.sectionKey || slugify(sec.sectionName),
+        weightage: Number(sec.weightage) || 0,
+        isRepeatable: !!sec.isRepeatable,
+        requiresAvailabilityCheck: !!sec.requiresAvailabilityCheck,
+        fields: sec.fields.map((f) => ({
+          label: f.label,
+          key: f.key || slugify(f.label),
+          type: f.type,
+          required: !!f.required,
+          requiresAvailabilityCheck: !!f.requiresAvailabilityCheck,
+          maxPoints: Number(f.maxPoints) || 0,
+          apiEndpoint: f.apiEndpoint || "",
+          options: TYPES_WITH_OPTIONS.includes(f.type)
+            ? (f.options || []).map((o) => ({
+              label: o.label,
+              value: o.value || slugify(o.label),
+              points: Number(o.points) || 0,
+            }))
+            : [],
+        })),
       })),
-    })),
-  });
+    };
+  };
 
   const validate = () => {
     if (!editing.name.trim()) {
@@ -368,8 +426,8 @@ const AuditConfigBuilder = () => {
   /* ------------------------------- list view ------------------------------ */
   if (view === "list") {
     return (
-      <div className="bg-white font-sans w-full">
-        <div className=" mx-auto p-4 md:p-6">
+      <div className=" font-sans w-full">
+        <div className=" mx-auto ">
           {/* Header */}
           <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-8 gap-4">
             <div>
@@ -584,7 +642,17 @@ const AuditConfigBuilder = () => {
         {/* sections */}
         <div className="space-y-6">
           <div className="flex items-center justify-between">
-            <h3 className="text-xl font-bold text-gray-800">Audit Sections</h3>
+            <div className="flex items-center gap-3">
+              <h3 className="text-xl font-bold text-gray-800">Audit Sections</h3>
+              <button
+                type="button"
+                onClick={sortByOrder}
+                className="text-xs font-semibold px-3 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg transition-colors border border-gray-200 shadow-sm"
+                title="Sort sections by order number and renumber cleanly"
+              >
+                Sort & Renumber
+              </button>
+            </div>
             <span className="text-sm text-gray-500">{editing.sections.length} sections total</span>
           </div>
 
@@ -595,16 +663,57 @@ const AuditConfigBuilder = () => {
             >
               {/* Section Header */}
               <div className="sticky top-[80px] z-40 bg-white p-5 border-b border-gray-200 rounded-t-2xl flex flex-col md:flex-row md:items-center gap-4 shadow-sm">
-                <div className="flex-1">
-                  <label className="block text-xs font-bold text-gray-400 uppercase tracking-wider mb-1">
-                    Section Name <span className="text-red-500">*</span>
-                  </label>
-                  <input
-                    className="w-full text-lg font-bold text-gray-800 bg-transparent border-none focus:ring-0 p-0 placeholder-gray-300 transition-colors hover:text-red-600 focus:text-red-600 outline-none"
-                    value={sec.sectionName}
-                    onChange={(e) => updateSection(si, "sectionName", e.target.value)}
-                    placeholder="e.g. Kitchen Hygiene"
-                  />
+                <div className="flex items-center gap-1.5 self-start md:self-center">
+                  <button
+                    type="button"
+                    onClick={() => moveSectionUp(si)}
+                    disabled={si === 0}
+                    className="p-2 rounded-xl bg-gray-100 text-gray-600 hover:bg-gray-200 hover:text-gray-900 disabled:opacity-30 disabled:cursor-not-allowed transition-all shadow-sm"
+                    title="Move section up"
+                  >
+                    <HiArrowUp size={16} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => moveSectionDown(si)}
+                    disabled={si === editing.sections.length - 1}
+                    className="p-2 rounded-xl bg-gray-100 text-gray-600 hover:bg-gray-200 hover:text-gray-900 disabled:opacity-30 disabled:cursor-not-allowed transition-all shadow-sm"
+                    title="Move section down"
+                  >
+                    <HiArrowDown size={16} />
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-3 flex-1 w-full">
+                  <div className="w-20">
+                    <label className="block text-xs font-bold text-gray-400 uppercase tracking-wider mb-1 text-center">
+                      Order #
+                    </label>
+                    <input
+                      type="number"
+                      min="1"
+                      className="w-full bg-white border border-gray-200 rounded-xl p-2.5 text-center font-bold text-gray-700 focus:outline-none focus:ring-2 focus:ring-red-400 shadow-sm"
+                      value={sec.order !== undefined && sec.order !== null ? sec.order : si + 1}
+                      onChange={(e) => updateSection(si, "order", e.target.value)}
+                    />
+                  </div>
+
+                  <div className="flex-1">
+                    <div className="flex items-center gap-2 mb-1">
+                      <span className="bg-red-100 text-red-600 font-extrabold text-[11px] px-2 py-0.5 rounded">
+                        Section #{sec.order !== undefined && sec.order !== null ? sec.order : si + 1}
+                      </span>
+                      <label className="block text-xs font-bold text-gray-400 uppercase tracking-wider">
+                        Section Name <span className="text-red-500">*</span>
+                      </label>
+                    </div>
+                    <input
+                      className="w-full text-lg font-bold text-gray-800 bg-transparent border-none focus:ring-0 p-0 placeholder-gray-300 transition-colors hover:text-red-600 focus:text-red-600 outline-none"
+                      value={sec.sectionName}
+                      onChange={(e) => updateSection(si, "sectionName", e.target.value)}
+                      placeholder="e.g. Kitchen Hygiene"
+                    />
+                  </div>
                 </div>
 
                 <div className="flex items-center gap-4">

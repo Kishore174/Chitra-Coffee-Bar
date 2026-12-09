@@ -36,6 +36,7 @@ import Dressing from "./components/Aduit/Pages/Dressing/Dressing";
 import BrandName from "./components/Aduit/Pages/Setting/BrandName";
 import Branches from "./components/Aduit/Pages/Setting/Branches";
 import AuditConfigBuilder from "./components/Aduit/Pages/Setting/AuditConfigBuilder";
+import AssetManagement from "./components/Assets/AssetManagement";
 import { Toaster } from "react-hot-toast";
 import InsideKitchens from "./components/Aduit/Pages/Kitchen/InsideKitchens";
 import LiveSnacksName from "./components/Aduit/Pages/Setting/LiveSnacksName";
@@ -49,8 +50,12 @@ import ShopAudits from "./components/Aduit/ShopAduits";
 import Reports from "./components/Aduit/Reports";
 import Attendance from "./components/Attendance/Attendance";
 import AttendanceManagement from "./components/Attendance/AttendanceManagement";
+import MyRequests from "./components/Leave/MyRequests";
+import ManageRequests from "./components/Leave/ManageRequests";
 import LeaveRequest from "./components/Leave/LeaveRequest";
 import LeaveManagement from "./components/Leave/LeaveManagement";
+import PayrollManagement from "./components/Payroll/PayrollManagement";
+import MyPayroll from "./components/Payroll/MyPayroll";
 import DeviceManagement from "./components/Devices/DeviceManagement";
 import ScheduleAudit from "./components/Aduit/ScheduleAudit";
 import ComplaintManagement from "./components/Complaints/Complaints";
@@ -110,6 +115,7 @@ function App() {
               <Route path="recording" element={<Recording />} />
               <Route path="report/:auditId" element={<AuditReport />} />
               <Route path="report-v2/:auditId" element={<AuditReportV2 />} />
+              <Route path="audit-v2/detail/:auditId" element={<AuditReportV2 />} />
               <Route path="dressing/:auditId" element={<Dressing />} />
               <Route path="outsideshop/:auditId" element={<OutSideShop />} />
               <Route path="kitchen/:auditId" element={<InsideKitchens />} />
@@ -119,7 +125,12 @@ function App() {
               <Route path="add-complaint" element={<AddComplaint />} />
               <Route path="edit-complaint/:id" element={<AddComplaint />} />
               <Route path="attendance" element={<Attendance />} />
-              <Route path="leave-request" element={<LeaveRequest />} />
+              <Route path="leave-request" element={<MyRequests />} />
+              <Route path="my-requests" element={<MyRequests />} />
+              <Route path="leave-management" element={<ManageRequests />} />
+              <Route path="manage-requests" element={<ManageRequests />} />
+              <Route path="my-payroll" element={<MyPayroll />} />
+              <Route path="payroll-management" element={<PayrollManagement />} />
               <Route path="setting" element={<Setting />} />
               <Route path="employees" element={<Employees />} />
               <Route path="add-employees" element={<AddEmployee />} />
@@ -132,6 +143,7 @@ function App() {
               <Route path="attendance-management" element={<AttendanceManagement />} />
               <Route path="leave-management" element={<LeaveManagement />} />
               <Route path="devices" element={<DeviceManagement />} />
+              <Route path="assets" element={<AssetManagement />} />
             </Route>
           </Route>
           {/* <Route path="/login" */}

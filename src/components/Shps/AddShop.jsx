@@ -101,7 +101,7 @@ const AddShop = () => {
   return (
    <>
    {loading ? <Loader/> : (
-      <div className="p-4 md:p-8 min-h-screen bg-white">
+      <div className=" min-h-screen">
         <div className="max-w-6xl mx-auto">
           
           {/* Header Section */}

@@ -41,11 +41,17 @@ const computeObtained = (field, value) => {
 };
 
 /* turn a config (or resumed audit) into an editable working copy */
-const initSections = (sections, fromConfig) =>
-  (sections || []).map((sec) => ({
+const initSections = (sections, fromConfig) => {
+  const sorted = [...(sections || [])].sort(
+    (a, b) => (Number(a.order) || 0) - (Number(b.order) || 0)
+  );
+
+  return sorted.map((sec, idx) => ({
+    order: Number(sec.order) || (idx + 1),
     sectionName: sec.sectionName,
     sectionKey: sec.sectionKey,
     weightage: Number(sec.weightage) || 0,
+    isRepeatable: !!sec.isRepeatable,
     requiresAvailabilityCheck: !!sec.requiresAvailabilityCheck,
     isAvailable: fromConfig ? null : sec.isAvailable ?? null,
     fields: (sec.fields || []).map((f) => ({
@@ -62,6 +68,7 @@ const initSections = (sections, fromConfig) =>
       _files: [], // newly selected File objects (not yet uploaded)
     })),
   }));
+};
 
 const PerformAuditV2 = () => {
   const { auditId } = useParams();
@@ -224,7 +231,8 @@ const PerformAuditV2 = () => {
     try {
       // strip File objects out of the JSON payload; collect them separately
       const files = [];
-      const payloadSections = sections.map((sec) => ({
+      const payloadSections = sections.map((sec, si) => ({
+        order: Number(sec.order) || (si + 1),
         sectionName: sec.sectionName,
         sectionKey: sec.sectionKey,
         weightage: sec.weightage,
@@ -303,7 +311,10 @@ const PerformAuditV2 = () => {
           className="bg-gray-50 border border-gray-200 rounded-lg p-4 mb-4"
         >
           <div className="flex items-center justify-between mb-3">
-            <h2 className="font-semibold text-gray-800">{sec.sectionName}</h2>
+            <h2 className="font-semibold text-gray-800">
+              <span className="text-red-600 font-bold mr-1.5">{sec.order || si + 1}.</span>
+              {sec.sectionName}
+            </h2>
             <span className="text-xs text-gray-500">
               {scored[si].obtained}/{scored[si].total} pts ·{" "}
               {scored[si].percentage.toFixed(0)}% · weight {sec.weightage}%

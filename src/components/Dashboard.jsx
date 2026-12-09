@@ -124,6 +124,7 @@ const Dashboard = () => {
   const [completedCount, setCompletedCount] = useState(0);
   const [inProgressCount, setInProgressCount] = useState(0);
   const [pendingApprovalCount, setPendingApprovalCount] = useState(0);
+  const [approvedCount, setApprovedCount] = useState(0);
 
   // Quality & V2 Audit Analytics
   const [avgScore, setAvgScore] = useState(0);
@@ -162,7 +163,36 @@ const Dashboard = () => {
   const [criticalShopsList, setCriticalShopsList] = useState([]);
   const [isCriticalModalOpen, setIsCriticalModalOpen] = useState(false);
   const [criticalSearchQuery, setCriticalSearchQuery] = useState('');
-  const [criticalFilterTab, setCriticalFilterTab] = useState('all');
+  const [criticalFilterTab, setCriticalFilterTab] = useState('score');
+
+  // Detailed Data for Interactive Stat Modals
+  const [allShopsList, setAllShopsList] = useState([]);
+  const [allAuditsList, setAllAuditsList] = useState([]);
+  const [shopRatingsList, setShopRatingsList] = useState([]);
+  const [statsModal, setStatsModal] = useState({
+    isOpen: false,
+    type: 'coverage', // 'coverage' | 'quality' | 'duration' | 'alerts' | 'lifecycle'
+    activeSubTab: 'all',
+    searchQuery: '',
+  });
+
+  const openStatsModal = (type, subTab = 'all') => {
+    setStatsModal({
+      isOpen: true,
+      type,
+      activeSubTab: subTab,
+      searchQuery: '',
+    });
+  };
+
+  const closeStatsModal = () => {
+    setStatsModal((prev) => ({ ...prev, isOpen: false, searchQuery: '' }));
+  };
+
+  // Section Hygiene & SOP Performance Shops Modal State
+  const [selectedSectionForModal, setSelectedSectionForModal] = useState(null);
+  const [sectionModalTab, setSectionModalTab] = useState('all'); // 'all' | 'critical' | 'moderate' | 'healthy'
+  const [sectionModalSearch, setSectionModalSearch] = useState('');
 
   // Workforce & Attendance
   const [attendanceSummary, setAttendanceSummary] = useState({
@@ -204,9 +234,9 @@ const Dashboard = () => {
           ...(routeId ? { routeId } : {}),
           ...(range === 'custom' && customDates.startDate && customDates.endDate
             ? {
-                startDate: customDates.startDate,
-                endDate: customDates.endDate,
-              }
+              startDate: customDates.startDate,
+              endDate: customDates.endDate,
+            }
             : {}),
         };
         const response =
@@ -225,6 +255,11 @@ const Dashboard = () => {
           setCompletedCount(d.completedAudits || 0);
           setInProgressCount(d.inProgressAudits || 0);
           setPendingApprovalCount(d.pendingApprovalAudits || 0);
+          setApprovedCount(
+            d.approvedAudits != null
+              ? d.approvedAudits
+              : (d.allAudits || []).filter((a) => (a.status || '').toLowerCase() === 'approved').length
+          );
 
           setTopShops(d.topRatedShops || []);
           setLeastShops(d.leastRatedShops || []);
@@ -232,6 +267,9 @@ const Dashboard = () => {
           setExpiredOutlets(d.expiredProductsOutlets || []);
           setCommercialAlerts(d.commercialAlerts || []);
           setCriticalShopsList(d.criticalShops || []);
+          setAllShopsList(d.allShops || []);
+          setAllAuditsList(d.allAudits || []);
+          setShopRatingsList(d.shopRatings || []);
 
           setAvgScore(d.avgScore || 0);
           setAvgPercentage(d.avgPercentage || 0);
@@ -316,9 +354,9 @@ const Dashboard = () => {
     });
 
     (leastShops || []).forEach((s) => {
-      if (s && s._id && (s.averageRating < 3.0 || map.size === 0)) {
+      if (s && s._id && s.averageRating < 3.0) {
         const id = s._id.toString();
-        if (!map.has(id) && s.averageRating < 3.5) {
+        if (!map.has(id)) {
           map.set(id, {
             _id: s._id,
             shopName: s.shopName,
@@ -390,6 +428,330 @@ const Dashboard = () => {
     return list;
   }, [allCriticalShops, criticalFilterTab, criticalSearchQuery]);
 
+  // ══════════════════════════════════════════════════════════════════════════
+  // Interactive Stats Data Memos (for popup dialogs)
+  // ══════════════════════════════════════════════════════════════════════════
+
+  // Map of shop ID -> latest audit within filtered period
+  const auditedShopMap = useMemo(() => {
+    const map = new Map();
+    (allAuditsList || []).forEach((a) => {
+      const sId = (a.shop?._id || a.shop)?.toString();
+      if (sId) {
+        if (!map.has(sId) || new Date(a.auditDate) > new Date(map.get(sId).auditDate)) {
+          map.set(sId, a);
+        }
+      }
+    });
+    return map;
+  }, [allAuditsList]);
+
+  // 1. Coverage Outlets Data
+  const coverageData = useMemo(() => {
+    return (allShopsList || []).map((s) => {
+      const audit = auditedShopMap.get(s._id?.toString());
+      const isAudited = !!audit;
+      const ratingInfo = (shopRatingsList || []).find((r) => (r._id || r.shopInfo?._id)?.toString() === s._id?.toString());
+      return {
+        ...s,
+        isAudited,
+        latestAudit: audit || null,
+        rating: ratingInfo?.averageRating ?? (audit?.overallRating ?? null),
+        percentage: ratingInfo?.percentage ?? (audit?.finalPercentage ?? null),
+        grade: ratingInfo?.grade ?? (audit?.overallGrade ?? null),
+      };
+    });
+  }, [allShopsList, auditedShopMap, shopRatingsList]);
+
+  const filteredCoverageData = useMemo(() => {
+    let list = coverageData;
+    if (statsModal.activeSubTab === 'audited') {
+      list = list.filter((s) => s.isAudited);
+    } else if (statsModal.activeSubTab === 'pending') {
+      list = list.filter((s) => !s.isAudited);
+    }
+    if (statsModal.searchQuery.trim()) {
+      const q = statsModal.searchQuery.toLowerCase();
+      list = list.filter(
+        (s) =>
+          (s.shopName || '').toLowerCase().includes(q) ||
+          (s.district || '').toLowerCase().includes(q) ||
+          (s.taluk || '').toLowerCase().includes(q) ||
+          (s.address || '').toLowerCase().includes(q) ||
+          (s.ownerName || '').toLowerCase().includes(q) ||
+          (s.phone || '').includes(q)
+      );
+    }
+    return list;
+  }, [coverageData, statsModal.activeSubTab, statsModal.searchQuery]);
+
+  // 2. Quality & Segmentation Data
+  const qualityData = useMemo(() => {
+    if (shopRatingsList && shopRatingsList.length > 0) {
+      return shopRatingsList.map((s) => {
+        const r = s.averageRating || 0;
+        let tier = 'critical';
+        if (r >= 4.5) tier = 'pinnacle';
+        else if (r >= 3.75) tier = 'healthy';
+        else if (r >= 3.0) tier = 'watchlist';
+        return {
+          ...s,
+          tier,
+        };
+      });
+    }
+    // Fallback if shopRatingsList is not yet filled
+    return [...topShops, ...leastShops].map((s) => {
+      const r = s.averageRating || 0;
+      let tier = 'critical';
+      if (r >= 4.5) tier = 'pinnacle';
+      else if (r >= 3.75) tier = 'healthy';
+      else if (r >= 3.0) tier = 'watchlist';
+      return {
+        ...s,
+        tier,
+      };
+    });
+  }, [shopRatingsList, topShops, leastShops]);
+
+  const filteredQualityData = useMemo(() => {
+    let list = qualityData;
+    if (statsModal.activeSubTab === 'pinnacle') {
+      list = list.filter((s) => s.tier === 'pinnacle');
+    } else if (statsModal.activeSubTab === 'healthy') {
+      list = list.filter((s) => s.tier === 'healthy');
+    } else if (statsModal.activeSubTab === 'watchlist') {
+      list = list.filter((s) => s.tier === 'watchlist');
+    } else if (statsModal.activeSubTab === 'critical') {
+      list = list.filter((s) => s.tier === 'critical');
+    } else if (statsModal.activeSubTab === 'pass') {
+      list = list.filter((s) => ['pinnacle', 'healthy'].includes(s.tier));
+    }
+    if (statsModal.searchQuery.trim()) {
+      const q = statsModal.searchQuery.toLowerCase();
+      list = list.filter(
+        (s) =>
+          (s.shopName || '').toLowerCase().includes(q) ||
+          (s.district || '').toLowerCase().includes(q) ||
+          (s.taluk || '').toLowerCase().includes(q) ||
+          (s.address || '').toLowerCase().includes(q) ||
+          (s.phone || '').includes(q)
+      );
+    }
+    return list;
+  }, [qualityData, statsModal.activeSubTab, statsModal.searchQuery]);
+
+  // 3. Field Audit Duration Data
+  const durationData = useMemo(() => {
+    const sourceList = allAuditsList.length > 0 ? allAuditsList : recentAudits;
+    return sourceList
+      .filter((a) => a.durationMinutes != null || (a.inTime && a.outTime))
+      .map((a) => {
+        let dur = a.durationMinutes;
+        if (dur == null && a.inTime && a.outTime) {
+          const diff = Math.round((new Date(a.outTime).getTime() - new Date(a.inTime).getTime()) / 60000);
+          if (diff > 0 && diff < 600) dur = diff;
+        }
+        return {
+          ...a,
+          calculatedDuration: dur || 0,
+          withinSLA: (dur || 0) <= 45,
+        };
+      })
+      .sort((a, b) => new Date(b.auditDate) - new Date(a.auditDate));
+  }, [allAuditsList, recentAudits]);
+
+  const filteredDurationData = useMemo(() => {
+    let list = durationData;
+    if (statsModal.activeSubTab === 'sla_met') {
+      list = list.filter((a) => a.withinSLA);
+    } else if (statsModal.activeSubTab === 'sla_breached') {
+      list = list.filter((a) => !a.withinSLA);
+    }
+    if (statsModal.searchQuery.trim()) {
+      const q = statsModal.searchQuery.toLowerCase();
+      list = list.filter(
+        (a) =>
+          (a.shop?.shopName || '').toLowerCase().includes(q) ||
+          (a.shop?.district || '').toLowerCase().includes(q) ||
+          (a.auditor?.name || '').toLowerCase().includes(q) ||
+          (a.overallGrade || '').toLowerCase().includes(q)
+      );
+    }
+    return list;
+  }, [durationData, statsModal.activeSubTab, statsModal.searchQuery]);
+
+  // 4. Alerts Data (Expired Products & Overdue SLA Complaints)
+  const alertsData = useMemo(() => {
+    const expiredList = (expiredOutlets || []).map((item) => ({
+      ...item,
+      alertType: 'expired',
+      title: item.shopName,
+      badge: `${item.count || (item.expiredProducts?.length || 1)} Expired Products`,
+      date: item.auditDate,
+    }));
+
+    const rawComplaints =
+      complaintsSummary.overdueComplaints && complaintsSummary.overdueComplaints.length > 0
+        ? complaintsSummary.overdueComplaints
+        : complaintsSummary.recentComplaints || [];
+
+    const complaintsList = rawComplaints
+      .filter((c) => !['Resolved', 'Closed', 'Completed'].includes(c.status))
+      .map((c) => {
+        const isOverdue =
+          (c.targetDate && new Date(c.targetDate) < new Date()) ||
+          dayjs().diff(dayjs(c.createdAt || c.complaintDate), 'day') > 3;
+        const outletName = c.outlet?.shopName || c.shop?.shopName || 'Outlet';
+        return {
+          ...c,
+          alertType: 'complaint',
+          title: outletName,
+          complaintText: c.complaint,
+          badge: isOverdue ? 'Overdue SLA' : c.status || 'Pending',
+          isOverdue,
+          date: c.targetDate || c.complaintDate || c.createdAt,
+        };
+      });
+
+    return {
+      expired: expiredList,
+      complaints: complaintsList,
+      all: [...expiredList, ...complaintsList],
+    };
+  }, [expiredOutlets, complaintsSummary]);
+
+  const filteredAlertsData = useMemo(() => {
+    let list = alertsData.all;
+    if (statsModal.activeSubTab === 'expired') {
+      list = alertsData.expired;
+    } else if (statsModal.activeSubTab === 'complaints') {
+      list = alertsData.complaints;
+    }
+    if (statsModal.searchQuery.trim()) {
+      const q = statsModal.searchQuery.toLowerCase();
+      list = list.filter(
+        (item) =>
+          (item.title || '').toLowerCase().includes(q) ||
+          (item.shopName || '').toLowerCase().includes(q) ||
+          (item.complaint || '').toLowerCase().includes(q) ||
+          (item.complaintText || '').toLowerCase().includes(q) ||
+          (item.remarks || '').toLowerCase().includes(q) ||
+          (item.badge || '').toLowerCase().includes(q)
+      );
+    }
+    return list;
+  }, [alertsData, statsModal.activeSubTab, statsModal.searchQuery]);
+
+  // 5. Lifecycle Data (Funnel Stages)
+  const lifecycleData = useMemo(() => {
+    const sourceList = allAuditsList.length > 0 ? allAuditsList : recentAudits;
+    return sourceList.map((a) => {
+      const normStatus = (a.status || 'pending').toLowerCase().replace(' ', '_');
+      return {
+        ...a,
+        normStatus,
+      };
+    }).sort((a, b) => new Date(b.auditDate) - new Date(a.auditDate));
+  }, [allAuditsList, recentAudits]);
+
+  const filteredLifecycleData = useMemo(() => {
+    let list = lifecycleData;
+    if (statsModal.activeSubTab === 'approved') {
+      list = list.filter((a) => a.normStatus === 'approved');
+    } else if (statsModal.activeSubTab === 'completed') {
+      list = list.filter((a) => a.normStatus === 'completed');
+    } else if (statsModal.activeSubTab === 'pending_approval') {
+      list = list.filter((a) => a.normStatus === 'pending_approval');
+    } else if (statsModal.activeSubTab === 'in_progress') {
+      list = list.filter((a) => a.normStatus === 'in_progress');
+    } else if (statsModal.activeSubTab === 'pending') {
+      list = list.filter((a) => a.normStatus === 'pending');
+    }
+    if (statsModal.searchQuery.trim()) {
+      const q = statsModal.searchQuery.toLowerCase();
+      list = list.filter(
+        (a) =>
+          (a.shop?.shopName || '').toLowerCase().includes(q) ||
+          (a.shop?.district || '').toLowerCase().includes(q) ||
+          (a.auditor?.name || '').toLowerCase().includes(q) ||
+          (a.overallGrade || '').toLowerCase().includes(q) ||
+          (a.normStatus || '').includes(q)
+      );
+    }
+    return list;
+  }, [lifecycleData, statsModal.activeSubTab, statsModal.searchQuery]);
+
+  // Filtered Shops for Selected Audit Section Modal
+  const filteredSectionShops = useMemo(() => {
+    if (!selectedSectionForModal) return [];
+    let list = [];
+
+    if (sectionModalTab === 'missing') {
+      list = [...(selectedSectionForModal.missingShops || [])];
+    } else if (sectionModalTab === 'unaudited') {
+      list = [...(selectedSectionForModal.unauditedShops || [])];
+    } else {
+      list = [...(selectedSectionForModal.shops || [])];
+
+      // Fallback if shops array is empty: extract from allAuditsList
+      if (list.length === 0 && allAuditsList.length > 0) {
+        allAuditsList.forEach((a) => {
+          const sec = (a.sections || []).find(
+            (s) => s.sectionName === selectedSectionForModal.sectionName
+          );
+          if (sec && sec.percentage != null) {
+            const pct = sec.percentage;
+            let status = 'critical';
+            if (pct >= 80) status = 'healthy';
+            else if (pct >= 65) status = 'moderate';
+            list.push({
+              shopId: a.shop?._id || a.shop,
+              shopName: a.shop?.shopName || 'Outlet',
+              district: a.shop?.district || '—',
+              taluk: a.shop?.taluk || '—',
+              address: a.shop?.address || '—',
+              phone: a.shop?.phone || '—',
+              auditorName: a.auditor?.name || '—',
+              auditId: a._id,
+              auditDate: a.auditDate,
+              percentage: pct,
+              score: sec.score,
+              maxScore: sec.maxScore,
+              healthStatus: status,
+            });
+          }
+        });
+        list.sort((a, b) => (a.percentage || 0) - (b.percentage || 0));
+      }
+
+      if (sectionModalTab === 'critical') {
+        list = list.filter((s) => s.healthStatus === 'critical' || (s.percentage != null && s.percentage < 65));
+      } else if (sectionModalTab === 'moderate') {
+        list = list.filter(
+          (s) => s.healthStatus === 'moderate' || (s.percentage != null && s.percentage >= 65 && s.percentage < 80)
+        );
+      } else if (sectionModalTab === 'healthy') {
+        list = list.filter((s) => s.healthStatus === 'healthy' || (s.percentage != null && s.percentage >= 80));
+      }
+    }
+
+    if (sectionModalSearch.trim()) {
+      const q = sectionModalSearch.toLowerCase();
+      list = list.filter(
+        (s) =>
+          (s.shopName || '').toLowerCase().includes(q) ||
+          (s.district || '').toLowerCase().includes(q) ||
+          (s.taluk || '').toLowerCase().includes(q) ||
+          (s.address || '').toLowerCase().includes(q) ||
+          (s.auditorName || '').toLowerCase().includes(q) ||
+          (s.reason || '').toLowerCase().includes(q)
+      );
+    }
+
+    return list;
+  }, [selectedSectionForModal, sectionModalTab, sectionModalSearch, allAuditsList]);
+
   // Process and group today's attendance by roles
   const attendanceRoleGroups = useMemo(() => {
     const list = attendanceSummary.todayAttendanceList || [];
@@ -456,6 +818,123 @@ const Dashboard = () => {
     const link = document.createElement('a');
     link.setAttribute('href', encodedUri);
     link.setAttribute('download', `CCB_Critical_Shops_${dayjs().format('YYYYMMDD_HHmmss')}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
+  // Export Stats Modal CSV
+  const handleExportStatsCSV = () => {
+    let title = 'CCB_Report';
+    let headers = [];
+    let rowsData = [];
+
+    if (statsModal.type === 'coverage') {
+      title = `CCB_Coverage_${statsModal.activeSubTab}`;
+      headers = ['SHOP NAME', 'DISTRICT', 'TALUK', 'PHONE', 'AUDITED IN PERIOD', 'SCORE', 'GRADE'];
+      rowsData = filteredCoverageData.map((s) => [
+        `"${(s.shopName || '—').replace(/"/g, '""')}"`,
+        `"${(s.district || '—').replace(/"/g, '""')}"`,
+        `"${(s.taluk || '—').replace(/"/g, '""')}"`,
+        `"${(s.phone || '—').replace(/"/g, '""')}"`,
+        s.isAudited ? 'Yes' : 'No',
+        s.rating != null ? s.rating : '—',
+        s.grade || '—',
+      ]);
+    } else if (statsModal.type === 'quality') {
+      title = `CCB_Quality_Index_${statsModal.activeSubTab}`;
+      headers = ['SHOP NAME', 'DISTRICT', 'TALUK', 'AVG RATING', 'PERCENTAGE', 'GRADE', 'TIER'];
+      rowsData = filteredQualityData.map((s) => [
+        `"${(s.shopName || '—').replace(/"/g, '""')}"`,
+        `"${(s.district || '—').replace(/"/g, '""')}"`,
+        `"${(s.taluk || '—').replace(/"/g, '""')}"`,
+        s.averageRating ?? '—',
+        `${s.percentage || 0}%`,
+        s.grade || '—',
+        (s.tier || '—').toUpperCase(),
+      ]);
+    } else if (statsModal.type === 'duration') {
+      title = `CCB_Audit_Duration_${statsModal.activeSubTab}`;
+      headers = ['SHOP NAME', 'AUDITOR', 'DATE', 'IN TIME', 'OUT TIME', 'DURATION (MINS)', 'SLA COMPLIANT (<=45M)', 'GRADE'];
+      rowsData = filteredDurationData.map((a) => [
+        `"${(a.shop?.shopName || '—').replace(/"/g, '""')}"`,
+        `"${(a.auditor?.name || '—').replace(/"/g, '""')}"`,
+        dayjs(a.auditDate).format('YYYY-MM-DD'),
+        a.inTime ? dayjs(a.inTime).format('HH:mm') : '—',
+        a.outTime ? dayjs(a.outTime).format('HH:mm') : '—',
+        a.calculatedDuration,
+        a.withinSLA ? 'Yes' : 'No',
+        a.overallGrade || '—',
+      ]);
+    } else if (statsModal.type === 'alerts') {
+      title = `CCB_Urgent_Alerts_${statsModal.activeSubTab}`;
+      headers = ['ALERT TYPE', 'SHOP / TITLE', 'DETAILS / BADGE', 'DATE'];
+      rowsData = filteredAlertsData.map((item) => [
+        item.alertType,
+        `"${(item.title || '—').replace(/"/g, '""')}"`,
+        `"${(item.badge || '—').replace(/"/g, '""')}"`,
+        item.date ? dayjs(item.date).format('YYYY-MM-DD') : '—',
+      ]);
+    } else if (statsModal.type === 'lifecycle') {
+      title = `CCB_Lifecycle_Audits_${statsModal.activeSubTab}`;
+      headers = ['SHOP NAME', 'AUDITOR', 'STATUS', 'DATE', 'RATING', 'GRADE'];
+      rowsData = filteredLifecycleData.map((a) => [
+        `"${(a.shop?.shopName || '—').replace(/"/g, '""')}"`,
+        `"${(a.auditor?.name || '—').replace(/"/g, '""')}"`,
+        a.normStatus || '—',
+        dayjs(a.auditDate).format('YYYY-MM-DD'),
+        a.overallRating != null ? a.overallRating : '—',
+        a.overallGrade || '—',
+      ]);
+    }
+
+    const rows = [
+      [`CHITRA COFFEE - ${title.toUpperCase().replace(/_/g, ' ')}`],
+      [`Generated On`, dayjs().format('YYYY-MM-DD HH:mm:ss')],
+      [`Total Count`, rowsData.length],
+      [''],
+      headers,
+      ...rowsData,
+    ];
+
+    const csvContent = 'data:text/csv;charset=utf-8,' + rows.map((e) => e.join(',')).join('\n');
+    const encodedUri = encodeURI(csvContent);
+    const link = document.createElement('a');
+    link.setAttribute('href', encodedUri);
+    link.setAttribute('download', `${title}_${dayjs().format('YYYYMMDD_HHmmss')}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
+  // Export Section Shops CSV
+  const handleExportSectionShopsCSV = () => {
+    if (!selectedSectionForModal) return;
+    const secName = selectedSectionForModal.sectionName || 'Section';
+    const rows = [
+      [`CHITRA COFFEE - SECTION PERFORMANCE: ${secName.toUpperCase()}`],
+      [`Generated On`, dayjs().format('YYYY-MM-DD HH:mm:ss')],
+      [`Section Average Score`, `${selectedSectionForModal.avgPercentage}%`],
+      [`Total Audited Outlets`, filteredSectionShops.length],
+      [''],
+      ['SHOP NAME', 'DISTRICT', 'TALUK', 'SECTION %', 'HEALTH STATUS', 'RAW SCORE', 'AUDITOR', 'AUDIT DATE'],
+      ...filteredSectionShops.map((s) => [
+        `"${(s.shopName || '—').replace(/"/g, '""')}"`,
+        `"${(s.district || '—').replace(/"/g, '""')}"`,
+        `"${(s.taluk || '—').replace(/"/g, '""')}"`,
+        `${s.percentage != null ? s.percentage : 0}%`,
+        (s.healthStatus || 'moderate').toUpperCase(),
+        s.score != null && s.maxScore != null ? `${s.score} / ${s.maxScore}` : '—',
+        `"${(s.auditorName || '—').replace(/"/g, '""')}"`,
+        s.auditDate ? dayjs(s.auditDate).format('YYYY-MM-DD') : '—',
+      ]),
+    ];
+
+    const csvContent = 'data:text/csv;charset=utf-8,' + rows.map((e) => e.join(',')).join('\n');
+    const encodedUri = encodeURI(csvContent);
+    const link = document.createElement('a');
+    link.setAttribute('href', encodedUri);
+    link.setAttribute('download', `CCB_Section_${secName.replace(/\s+/g, '_')}_Shops_${dayjs().format('YYYYMMDD')}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -613,11 +1092,10 @@ const Dashboard = () => {
               In: {a.checkIn?.time ? dayjs(a.checkIn.time).format('hh:mm A') : '—'}
             </span>
             <span
-              className={`inline-flex items-center px-1.5 py-0.2 rounded-xs text-[9px] font-medium ${
-                a.status === 'checked-out'
+              className={`inline-flex items-center px-1.5 py-0.2 rounded-xs text-[9px] font-medium ${a.status === 'checked-out'
                   ? 'bg-slate-100 text-slate-700'
                   : 'bg-emerald-100 text-emerald-800'
-              }`}
+                }`}
             >
               {a.status}
             </span>
@@ -629,7 +1107,7 @@ const Dashboard = () => {
 
   return (
     <div className="min-h-screen poppins-regular text-slate-700 text-xs pb-10">
-      
+
       {/* ── Top Header & Global PM Controls ── */}
       <div className="mb-4 flex flex-col xl:flex-row xl:items-center xl:justify-between gap-3 bg-white p-3.5 rounded-lg border border-slate-200/80 shadow-xs">
         <div>
@@ -679,11 +1157,10 @@ const Dashboard = () => {
               <button
                 key={p.id}
                 onClick={() => handleRangeChange(p.id)}
-                className={`px-2.5 py-1 rounded transition-all text-xs ${
-                  dateRange === p.id
+                className={`px-2.5 py-1 rounded transition-all text-xs ${dateRange === p.id
                     ? 'bg-red-600 text-white shadow-xs font-medium'
                     : 'text-slate-600 hover:text-slate-900'
-                }`}
+                  }`}
               >
                 {p.label}
               </button>
@@ -705,11 +1182,10 @@ const Dashboard = () => {
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') handleApplyCustomDates(e);
                 }}
-                className={`bg-white text-slate-700 text-xs px-2 py-1 rounded border outline-none font-medium transition-colors ${
-                  isCustomDateInvalid
+                className={`bg-white text-slate-700 text-xs px-2 py-1 rounded border outline-none font-medium transition-colors ${isCustomDateInvalid
                     ? 'border-rose-400 focus:ring-1 focus:ring-rose-500'
                     : 'border-slate-200 focus:ring-1 focus:ring-red-500'
-                }`}
+                  }`}
                 title="Start Date"
               />
               <span className="text-[11px] font-medium text-slate-400">To</span>
@@ -721,22 +1197,20 @@ const Dashboard = () => {
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') handleApplyCustomDates(e);
                 }}
-                className={`bg-white text-slate-700 text-xs px-2 py-1 rounded border outline-none font-medium transition-colors ${
-                  isCustomDateInvalid
+                className={`bg-white text-slate-700 text-xs px-2 py-1 rounded border outline-none font-medium transition-colors ${isCustomDateInvalid
                     ? 'border-rose-400 focus:ring-1 focus:ring-rose-500'
                     : 'border-slate-200 focus:ring-1 focus:ring-red-500'
-                }`}
+                  }`}
                 title="End Date"
               />
               <button
                 type="button"
                 onClick={handleApplyCustomDates}
                 disabled={!customStartDate || !customEndDate || isCustomDateInvalid}
-                className={`px-2.5 py-1 text-white text-xs font-medium rounded shadow-xs transition-all flex items-center gap-1 ${
-                  hasUnappliedCustomChanges
+                className={`px-2.5 py-1 text-white text-xs font-medium rounded shadow-xs transition-all flex items-center gap-1 ${hasUnappliedCustomChanges
                     ? 'bg-red-600 hover:bg-red-700 ring-2 ring-red-400 ring-offset-1 animate-pulse'
                     : 'bg-red-600 hover:bg-red-700 disabled:bg-slate-300 disabled:cursor-not-allowed'
-                }`}
+                  }`}
                 title="Apply Custom Date Filter"
               >
                 <span>Apply</span>
@@ -833,42 +1307,42 @@ const Dashboard = () => {
               const cardStyle = isCrit
                 ? 'bg-rose-50/40 border-rose-200/80 hover:bg-rose-50/70 hover:border-rose-300'
                 : isWarn
-                ? 'bg-amber-50/40 border-amber-200/80 hover:bg-amber-50/70 hover:border-amber-300'
-                : isPos
-                ? 'bg-emerald-50/40 border-emerald-200/80 hover:bg-emerald-50/70 hover:border-emerald-300'
-                : 'bg-blue-50/40 border-blue-200/80 hover:bg-blue-50/70 hover:border-blue-300';
+                  ? 'bg-amber-50/40 border-amber-200/80 hover:bg-amber-50/70 hover:border-amber-300'
+                  : isPos
+                    ? 'bg-emerald-50/40 border-emerald-200/80 hover:bg-emerald-50/70 hover:border-emerald-300'
+                    : 'bg-blue-50/40 border-blue-200/80 hover:bg-blue-50/70 hover:border-blue-300';
 
               const badgeStyle = isCrit
                 ? 'bg-rose-100 text-rose-800 border border-rose-200/70'
                 : isWarn
-                ? 'bg-amber-100 text-amber-800 border border-amber-200/70'
-                : isPos
-                ? 'bg-emerald-100 text-emerald-800 border border-emerald-200/70'
-                : 'bg-blue-100 text-blue-800 border border-blue-200/70';
+                  ? 'bg-amber-100 text-amber-800 border border-amber-200/70'
+                  : isPos
+                    ? 'bg-emerald-100 text-emerald-800 border border-emerald-200/70'
+                    : 'bg-blue-100 text-blue-800 border border-blue-200/70';
 
               const p1BadgeStyle = isCrit
                 ? 'text-rose-600 border-rose-200/60 bg-white/90'
                 : isWarn
-                ? 'text-amber-700 border-amber-200/60 bg-white/90'
-                : isPos
-                ? 'text-emerald-700 border-emerald-200/60 bg-white/90'
-                : 'text-blue-700 border-blue-200/60 bg-white/90';
+                  ? 'text-amber-700 border-amber-200/60 bg-white/90'
+                  : isPos
+                    ? 'text-emerald-700 border-emerald-200/60 bg-white/90'
+                    : 'text-blue-700 border-blue-200/60 bg-white/90';
 
               const footerDividerStyle = isCrit
                 ? 'border-rose-100'
                 : isWarn
-                ? 'border-amber-100'
-                : isPos
-                ? 'border-emerald-100'
-                : 'border-blue-100';
+                  ? 'border-amber-100'
+                  : isPos
+                    ? 'border-emerald-100'
+                    : 'border-blue-100';
 
               const actionStyle = isCrit
                 ? 'text-red-600 hover:text-red-700'
                 : isWarn
-                ? 'text-amber-700 hover:text-amber-800'
-                : isPos
-                ? 'text-emerald-700 hover:text-emerald-800'
-                : 'text-blue-600 hover:text-blue-700';
+                  ? 'text-amber-700 hover:text-amber-800'
+                  : isPos
+                    ? 'text-emerald-700 hover:text-emerald-800'
+                    : 'text-blue-600 hover:text-blue-700';
 
               return (
                 <div
@@ -958,19 +1432,17 @@ const Dashboard = () => {
             <button
               key={tab.id}
               onClick={() => setActiveTab(tab.id)}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md font-medium text-xs whitespace-nowrap transition-all duration-200 border ${
-                isActive
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md font-medium text-xs whitespace-nowrap transition-all duration-200 border ${isActive
                   ? 'bg-gradient-to-r from-red-600 to-red-700 text-white shadow-xs border-red-600'
                   : 'bg-white text-slate-600 hover:text-slate-900 border-slate-200 hover:bg-slate-50 shadow-xs'
-              }`}
+                }`}
             >
               <Icon className="w-3.5 h-3.5" />
               <span>{tab.label}</span>
               {tab.badge && (
                 <span
-                  className={`ml-1 px-1.5 py-0.2 rounded-full text-[9px] font-medium ${
-                    isActive ? 'bg-white text-red-600' : (tab.badgeColor || 'bg-red-100 text-red-700')
-                  }`}
+                  className={`ml-1 px-1.5 py-0.2 rounded-full text-[9px] font-medium ${isActive ? 'bg-white text-red-600' : (tab.badgeColor || 'bg-red-100 text-red-700')
+                    }`}
                 >
                   {tab.badge}
                 </span>
@@ -998,7 +1470,11 @@ const Dashboard = () => {
             ) : (
               <>
                 {/* 1. Cycle Coverage & Audits */}
-                <div className="bg-white p-3 rounded-lg border border-slate-200 shadow-xs hover:shadow-sm transition-shadow relative overflow-hidden group">
+                <div
+                  onClick={() => openStatsModal('coverage', 'all')}
+                  className="bg-white p-3 rounded-lg border border-slate-200 shadow-xs hover:shadow-md hover:border-red-300 transition-all relative overflow-hidden group cursor-pointer"
+                  title="Click to view network outlets & audit coverage breakdown"
+                >
                   <div className="flex items-center justify-between">
                     <span className="text-[10px] font-medium text-slate-400 uppercase tracking-wider">Network Coverage</span>
                     <span className="p-1.5 rounded-md bg-red-50 text-red-600 group-hover:bg-red-600 group-hover:text-white transition-colors">
@@ -1019,13 +1495,17 @@ const Dashboard = () => {
                     </div>
                     <p className="text-[10px] text-slate-400 mt-1 flex items-center justify-between font-normal">
                       <span>Target: <span className="font-medium text-slate-600">90%</span></span>
-                      <span className="text-emerald-600 font-medium">{completedCount} audits done</span>
+                      <span className="text-red-600 font-medium group-hover:underline">View Outlets &rarr;</span>
                     </p>
                   </div>
                 </div>
 
                 {/* 2. Quality Score & Pass Rate */}
-                <div className="bg-white p-3 rounded-lg border border-slate-200 shadow-xs hover:shadow-sm transition-shadow relative overflow-hidden group">
+                <div
+                  onClick={() => openStatsModal('quality', 'all')}
+                  className="bg-white p-3 rounded-lg border border-slate-200 shadow-xs hover:shadow-md hover:border-amber-300 transition-all relative overflow-hidden group cursor-pointer"
+                  title="Click to view all outlet quality ratings & score breakdown"
+                >
                   <div className="flex items-center justify-between">
                     <span className="text-[10px] font-medium text-slate-400 uppercase tracking-wider">Quality Index</span>
                     <span className="p-1.5 rounded-md bg-amber-50 text-amber-600 group-hover:bg-amber-500 group-hover:text-white transition-colors">
@@ -1048,15 +1528,18 @@ const Dashboard = () => {
                       ></div>
                     </div>
                     <p className="text-[10px] text-slate-400 mt-1 flex items-center justify-between font-normal">
-                      <span>Pass: <span className="font-medium text-emerald-600">{passRate}%</span> (A+/A)</span>
-                      <span className="text-slate-400">Target 85%</span>
+                      <span>Pass: <span className="font-medium text-emerald-600">{passRate}%</span></span>
+                      <span className="text-amber-700 font-medium group-hover:underline">View Ratings &rarr;</span>
                     </p>
                   </div>
                 </div>
 
                 {/* 3. Critical Non-Compliance Risk */}
                 <div
-                  onClick={() => setIsCriticalModalOpen(true)}
+                  onClick={() => {
+                    setCriticalFilterTab('score');
+                    setIsCriticalModalOpen(true);
+                  }}
                   className="bg-white p-3 rounded-lg border border-slate-200 shadow-xs hover:shadow-sm hover:border-rose-300 transition-all relative overflow-hidden group cursor-pointer"
                   title="Click to view critical shop list popup"
                 >
@@ -1085,7 +1568,11 @@ const Dashboard = () => {
                 </div>
 
                 {/* 4. Field Audit Duration SLA */}
-                <div className="bg-white p-3 rounded-lg border border-slate-200 shadow-xs hover:shadow-sm transition-shadow relative overflow-hidden group">
+                <div
+                  onClick={() => openStatsModal('duration', 'all')}
+                  className="bg-white p-3 rounded-lg border border-slate-200 shadow-xs hover:shadow-md hover:border-indigo-300 transition-all relative overflow-hidden group cursor-pointer"
+                  title="Click to view field audit duration details & SLA compliance"
+                >
                   <div className="flex items-center justify-between">
                     <span className="text-[10px] font-medium text-slate-400 uppercase tracking-wider">Avg Audit Duration</span>
                     <span className="p-1.5 rounded-md bg-indigo-50 text-indigo-600 group-hover:bg-indigo-600 group-hover:text-white transition-colors">
@@ -1105,15 +1592,16 @@ const Dashboard = () => {
                     </div>
                     <p className="text-[10px] text-slate-400 mt-1 flex items-center justify-between font-normal">
                       <span>SLA: <span className="font-medium text-slate-600">45m</span></span>
-                      <span className="text-indigo-600 font-medium">{attendanceSummary.attendanceRate}% Present</span>
+                      <span className="text-indigo-600 font-medium group-hover:underline">View Audits &rarr;</span>
                     </p>
                   </div>
                 </div>
 
                 {/* 5. Immediate Risk Interventions */}
                 <div
-                  onClick={() => setActiveTab('compliance')}
-                  className="bg-white p-3 rounded-lg border border-slate-200 shadow-xs hover:shadow-sm transition-shadow relative overflow-hidden group cursor-pointer"
+                  onClick={() => openStatsModal('alerts', 'all')}
+                  className="bg-white p-3 rounded-lg border border-slate-200 shadow-xs hover:shadow-md hover:border-purple-300 transition-all relative overflow-hidden group cursor-pointer"
+                  title="Click to view all urgent alerts, expired stock & overdue complaints"
                 >
                   <div className="flex items-center justify-between">
                     <span className="text-[10px] font-medium text-slate-400 uppercase tracking-wider">Urgent Alerts</span>
@@ -1129,8 +1617,9 @@ const Dashboard = () => {
                         className="h-full bg-purple-500"
                       ></div>
                     </div>
-                    <p className="text-[10px] text-slate-400 mt-1 truncate font-normal">
-                      {expiredOutlets.length} Expired Stock Outlets • {complaintsSummary.overdue || 0} Overdue SLA
+                    <p className="text-[10px] text-slate-400 mt-1 flex items-center justify-between font-normal">
+                      <span className="truncate">{expiredOutlets.length} Expired • {complaintsSummary.overdue || 0} SLA</span>
+                      <span className="text-purple-600 font-medium group-hover:underline shrink-0">View Alerts &rarr;</span>
                     </p>
                   </div>
                 </div>
@@ -1156,44 +1645,68 @@ const Dashboard = () => {
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
               {/* Pinnacle */}
-              <div className="p-2.5 rounded-md bg-emerald-50/60 border border-emerald-200 flex items-center justify-between">
+              <div
+                onClick={() => openStatsModal('quality', 'pinnacle')}
+                className="p-2.5 rounded-md bg-emerald-50/60 border border-emerald-200 flex items-center justify-between cursor-pointer hover:bg-emerald-100/70 hover:border-emerald-300 transition-all group"
+                title="Click to view Pinnacle tier outlets"
+              >
                 <div>
                   <span className="text-[10px] font-medium uppercase tracking-wider text-emerald-800">Pinnacle Tier</span>
                   <h4 className="text-base font-semibold text-emerald-950 mt-0.5">{healthSegments.pinnacle} Outlets</h4>
-                  <p className="text-[9px] text-emerald-700 mt-0.5 font-normal">Score &ge; 4.5 / 5 (90%+)</p>
+                  <p className="text-[9px] text-emerald-700 mt-0.5 font-normal flex items-center gap-1">
+                    <span>Score &ge; 4.5 / 5 (90%+)</span>
+                    <span className="font-semibold underline group-hover:text-emerald-950">View List &rarr;</span>
+                  </p>
                 </div>
-                <span className="w-6 h-6 rounded-full bg-emerald-200 text-emerald-900 font-medium flex items-center justify-center text-[10px]">
+                <span className="w-6 h-6 rounded-full bg-emerald-200 text-emerald-900 font-medium flex items-center justify-center text-[10px] group-hover:scale-105 transition-transform">
                   A+
                 </span>
               </div>
 
               {/* Healthy */}
-              <div className="p-2.5 rounded-md bg-teal-50/60 border border-teal-200 flex items-center justify-between">
+              <div
+                onClick={() => openStatsModal('quality', 'healthy')}
+                className="p-2.5 rounded-md bg-teal-50/60 border border-teal-200 flex items-center justify-between cursor-pointer hover:bg-teal-100/70 hover:border-teal-300 transition-all group"
+                title="Click to view Healthy standard outlets"
+              >
                 <div>
                   <span className="text-[10px] font-medium uppercase tracking-wider text-teal-800">Healthy Standard</span>
                   <h4 className="text-base font-semibold text-teal-950 mt-0.5">{healthSegments.healthy} Outlets</h4>
-                  <p className="text-[9px] text-teal-700 mt-0.5 font-normal">Score 3.75 - 4.4 / 5 (75-89%)</p>
+                  <p className="text-[9px] text-teal-700 mt-0.5 font-normal flex items-center gap-1">
+                    <span>Score 3.75 - 4.4 / 5 (75-89%)</span>
+                    <span className="font-semibold underline group-hover:text-teal-950">View List &rarr;</span>
+                  </p>
                 </div>
-                <span className="w-6 h-6 rounded-full bg-teal-200 text-teal-900 font-medium flex items-center justify-center text-[10px]">
+                <span className="w-6 h-6 rounded-full bg-teal-200 text-teal-900 font-medium flex items-center justify-center text-[10px] group-hover:scale-105 transition-transform">
                   A
                 </span>
               </div>
 
               {/* Watchlist */}
-              <div className="p-2.5 rounded-md bg-amber-50/60 border border-amber-200 flex items-center justify-between">
+              <div
+                onClick={() => openStatsModal('quality', 'watchlist')}
+                className="p-2.5 rounded-md bg-amber-50/60 border border-amber-200 flex items-center justify-between cursor-pointer hover:bg-amber-100/70 hover:border-amber-300 transition-all group"
+                title="Click to view Watchlist tier outlets"
+              >
                 <div>
                   <span className="text-[10px] font-medium uppercase tracking-wider text-amber-800">Watchlist Tier</span>
                   <h4 className="text-base font-semibold text-amber-950 mt-0.5">{healthSegments.watchlist} Outlets</h4>
-                  <p className="text-[9px] text-amber-700 mt-0.5 font-normal">Score 3.0 - 3.7 / 5 (60-74%)</p>
+                  <p className="text-[9px] text-amber-700 mt-0.5 font-normal flex items-center gap-1">
+                    <span>Score 3.0 - 3.7 / 5 (60-74%)</span>
+                    <span className="font-semibold underline group-hover:text-amber-950">View List &rarr;</span>
+                  </p>
                 </div>
-                <span className="w-6 h-6 rounded-full bg-amber-200 text-amber-900 font-medium flex items-center justify-center text-[10px]">
+                <span className="w-6 h-6 rounded-full bg-amber-200 text-amber-900 font-medium flex items-center justify-center text-[10px] group-hover:scale-105 transition-transform">
                   B
                 </span>
               </div>
 
               {/* Critical Intervention */}
               <div
-                onClick={() => setIsCriticalModalOpen(true)}
+                onClick={() => {
+                  setCriticalFilterTab('score');
+                  setIsCriticalModalOpen(true);
+                }}
                 className="p-2.5 rounded-md bg-rose-50/60 border border-rose-200 flex items-center justify-between cursor-pointer hover:bg-rose-100/70 hover:border-rose-300 transition-all group"
                 title="Click to view critical shop list popup"
               >
@@ -1222,54 +1735,89 @@ const Dashboard = () => {
                 Total Tracked In Period: <span className="font-medium text-slate-700">{auditsCount} Audits</span>
               </span>
             </div>
-            
+
             {/* Progress Bar Container */}
             <div className="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden flex gap-0.5">
               <div
+                onClick={() => openStatsModal('lifecycle', 'approved')}
+                style={{ width: `${auditsCount > 0 ? (approvedCount / auditsCount) * 100 : 0}%` }}
+                className="bg-cyan-500 h-full transition-all duration-500 cursor-pointer hover:opacity-85"
+                title={`Approved: ${approvedCount} (Click to view)`}
+              ></div>
+              <div
+                onClick={() => openStatsModal('lifecycle', 'completed')}
                 style={{ width: `${auditsCount > 0 ? (completedCount / auditsCount) * 100 : 0}%` }}
-                className="bg-emerald-500 h-full transition-all duration-500"
-                title={`Completed: ${completedCount}`}
+                className="bg-emerald-500 h-full transition-all duration-500 cursor-pointer hover:opacity-85"
+                title={`Completed: ${completedCount} (Click to view)`}
               ></div>
               <div
+                onClick={() => openStatsModal('lifecycle', 'pending_approval')}
                 style={{ width: `${auditsCount > 0 ? (pendingApprovalCount / auditsCount) * 100 : 0}%` }}
-                className="bg-purple-500 h-full transition-all duration-500"
-                title={`Pending Approval: ${pendingApprovalCount}`}
+                className="bg-purple-500 h-full transition-all duration-500 cursor-pointer hover:opacity-85"
+                title={`Pending Approval: ${pendingApprovalCount} (Click to view)`}
               ></div>
               <div
+                onClick={() => openStatsModal('lifecycle', 'in_progress')}
                 style={{ width: `${auditsCount > 0 ? (inProgressCount / auditsCount) * 100 : 0}%` }}
-                className="bg-blue-500 h-full transition-all duration-500"
-                title={`In Progress: ${inProgressCount}`}
+                className="bg-blue-500 h-full transition-all duration-500 cursor-pointer hover:opacity-85"
+                title={`In Progress: ${inProgressCount} (Click to view)`}
               ></div>
               <div
+                onClick={() => openStatsModal('lifecycle', 'pending')}
                 style={{ width: `${auditsCount > 0 ? (pendingCount / auditsCount) * 100 : 0}%` }}
-                className="bg-amber-500 h-full transition-all duration-500"
-                title={`Pending Scheduled: ${pendingCount}`}
+                className="bg-amber-500 h-full transition-all duration-500 cursor-pointer hover:opacity-85"
+                title={`Pending Scheduled: ${pendingCount} (Click to view)`}
               ></div>
             </div>
 
             {/* Pipeline Legend */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 mt-2.5 pt-2 border-t border-slate-100 text-center">
-              <div>
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 mt-2.5 pt-2 border-t border-slate-100 text-center">
+              <div
+                onClick={() => openStatsModal('lifecycle', 'approved')}
+                className="cursor-pointer hover:bg-slate-50 p-1.5 rounded-md transition-colors group"
+                title="Click to view Approved audits"
+              >
+                <span className="inline-block w-1.5 h-1.5 rounded-full bg-cyan-500 mr-1"></span>
+                <span className="text-[11px] font-medium text-slate-700 group-hover:text-cyan-700">Approved ({approvedCount})</span>
+                <p className="text-[9px] text-slate-400 mt-0.5 font-normal group-hover:text-slate-600">Admin Verified &rarr;</p>
+              </div>
+              <div
+                onClick={() => openStatsModal('lifecycle', 'completed')}
+                className="cursor-pointer hover:bg-slate-50 p-1.5 rounded-md transition-colors group"
+                title="Click to view Completed audits"
+              >
                 <span className="inline-block w-1.5 h-1.5 rounded-full bg-emerald-500 mr-1"></span>
-                <span className="text-[11px] font-medium text-slate-700">Completed ({completedCount})</span>
-                <p className="text-[9px] text-slate-400 mt-0.5 font-normal">
-                  {auditsCount > 0 ? Math.round((completedCount / auditsCount) * 100) : 0}% of cycle
+                <span className="text-[11px] font-medium text-slate-700 group-hover:text-emerald-700">Completed ({completedCount})</span>
+                <p className="text-[9px] text-slate-400 mt-0.5 font-normal group-hover:text-slate-600">
+                  {auditsCount > 0 ? Math.round((completedCount / auditsCount) * 100) : 0}% of cycle &rarr;
                 </p>
               </div>
-              <div>
+              <div
+                onClick={() => openStatsModal('lifecycle', 'pending_approval')}
+                className="cursor-pointer hover:bg-slate-50 p-1.5 rounded-md transition-colors group"
+                title="Click to view Pending Approval audits"
+              >
                 <span className="inline-block w-1.5 h-1.5 rounded-full bg-purple-500 mr-1"></span>
-                <span className="text-[11px] font-medium text-slate-700">Pending Approval ({pendingApprovalCount})</span>
-                <p className="text-[9px] text-slate-400 mt-0.5 font-normal">Requires Sign-off</p>
+                <span className="text-[11px] font-medium text-slate-700 group-hover:text-purple-700">Pending Approval ({pendingApprovalCount})</span>
+                <p className="text-[9px] text-slate-400 mt-0.5 font-normal group-hover:text-slate-600">Requires Sign-off &rarr;</p>
               </div>
-              <div>
+              <div
+                onClick={() => openStatsModal('lifecycle', 'in_progress')}
+                className="cursor-pointer hover:bg-slate-50 p-1.5 rounded-md transition-colors group"
+                title="Click to view In Progress audits"
+              >
                 <span className="inline-block w-1.5 h-1.5 rounded-full bg-blue-500 mr-1"></span>
-                <span className="text-[11px] font-medium text-slate-700">In Progress ({inProgressCount})</span>
-                <p className="text-[9px] text-slate-400 mt-0.5 font-normal">Field active</p>
+                <span className="text-[11px] font-medium text-slate-700 group-hover:text-blue-700">In Progress ({inProgressCount})</span>
+                <p className="text-[9px] text-slate-400 mt-0.5 font-normal group-hover:text-slate-600">Field active &rarr;</p>
               </div>
-              <div>
+              <div
+                onClick={() => openStatsModal('lifecycle', 'pending')}
+                className="cursor-pointer hover:bg-slate-50 p-1.5 rounded-md transition-colors group"
+                title="Click to view Scheduled/Pending audits"
+              >
                 <span className="inline-block w-1.5 h-1.5 rounded-full bg-amber-500 mr-1"></span>
-                <span className="text-[11px] font-medium text-slate-700">Scheduled / Pending ({pendingCount})</span>
-                <p className="text-[9px] text-slate-400 mt-0.5 font-normal">Awaiting visit</p>
+                <span className="text-[11px] font-medium text-slate-700 group-hover:text-amber-700">Scheduled / Pending ({pendingCount})</span>
+                <p className="text-[9px] text-slate-400 mt-0.5 font-normal group-hover:text-slate-600">Awaiting visit &rarr;</p>
               </div>
             </div>
           </div>
@@ -1453,7 +2001,10 @@ const Dashboard = () => {
                 </div>
                 <button
                   type="button"
-                  onClick={() => setIsCriticalModalOpen(true)}
+                  onClick={() => {
+                    setCriticalFilterTab('score');
+                    setIsCriticalModalOpen(true);
+                  }}
                   className="text-[10px] text-rose-700 hover:text-rose-900 font-medium bg-rose-50 hover:bg-rose-100 border border-rose-200 px-2 py-0.5 rounded-full transition-colors flex items-center gap-1 cursor-pointer"
                   title="Click to view critical shop list popup"
                 >
@@ -1639,39 +2190,122 @@ const Dashboard = () => {
                       <th className="py-2 px-2.5 text-center">Score %</th>
                       <th className="py-2 px-2.5 text-center">Health Status</th>
                       <th className="py-2 px-2.5">Recommendation</th>
+                      <th className="py-2 px-2.5 text-right">Outlets / Affected Shops</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {sectionPerformance.map((sec, idx) => (
-                      <tr key={idx} className="hover:bg-slate-50 transition-colors">
-                        <td className="py-2 px-2.5 font-medium text-slate-800">
-                          {sec.sectionName}
-                        </td>
-                        <td className="py-2 px-2.5 text-center font-semibold text-slate-800">
-                          {sec.avgPercentage}%
-                        </td>
-                        <td className="py-2 px-2.5 text-center">
-                          <span
-                            className={`px-2 py-0.2 rounded-full font-medium text-[9px] ${
-                              sec.avgPercentage >= 80
-                                ? 'bg-emerald-100 text-emerald-800'
-                                : sec.avgPercentage >= 65
-                                ? 'bg-amber-100 text-amber-800'
-                                : 'bg-rose-100 text-rose-800'
-                            }`}
-                          >
-                            {sec.avgPercentage >= 80 ? 'Healthy' : sec.avgPercentage >= 65 ? 'Moderate' : 'Critical'}
-                          </span>
-                        </td>
-                        <td className="py-2 px-2.5 text-[11px] text-slate-500 font-normal">
-                          {sec.avgPercentage >= 80
-                            ? 'Operating within standard hygiene limits. Continue random audit spot-checks.'
-                            : sec.avgPercentage >= 65
-                            ? 'Requires refresher briefing on standard operating procedures for barista staff.'
-                            : 'Immediate supervisor audit and deep cleaning intervention required.'}
-                        </td>
-                      </tr>
-                    ))}
+                    {sectionPerformance.map((sec, idx) => {
+                      const shopsCount = sec.shops?.length || sec.count || 0;
+                      const criticalCount =
+                        sec.criticalShopsCount != null
+                          ? sec.criticalShopsCount
+                          : sec.shops && sec.shops.length > 0
+                            ? sec.shops.filter((s) => (s.percentage != null ? s.percentage : 0) < 65).length
+                            : sec.avgPercentage < 65
+                              ? shopsCount
+                              : 0;
+
+                      const moderateCount =
+                        sec.moderateShopsCount != null
+                          ? sec.moderateShopsCount
+                          : sec.shops && sec.shops.length > 0
+                            ? sec.shops.filter((s) => (s.percentage || 0) >= 65 && (s.percentage || 0) < 80).length
+                            : sec.avgPercentage >= 65 && sec.avgPercentage < 80
+                              ? shopsCount
+                              : 0;
+
+                      return (
+                        <tr
+                          key={idx}
+                          onClick={() => {
+                            setSelectedSectionForModal(sec);
+                            setSectionModalTab(criticalCount > 0 ? 'critical' : moderateCount > 0 ? 'moderate' : 'all');
+                            setSectionModalSearch('');
+                          }}
+                          className="hover:bg-amber-50/40 transition-colors cursor-pointer group"
+                          title="Click to view shop breakdown for this section"
+                        >
+                          <td className="py-2 px-2.5 font-medium text-slate-800 group-hover:text-amber-900 transition-colors">
+                            {sec.sectionName}
+                          </td>
+                          <td className="py-2 px-2.5 text-center font-semibold text-slate-800">
+                            {sec.avgPercentage}%
+                          </td>
+                          <td className="py-2 px-2.5 text-center">
+                            <span
+                              className={`px-2 py-0.2 rounded-full font-medium text-[9px] ${sec.avgPercentage >= 80
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : sec.avgPercentage >= 65
+                                    ? 'bg-amber-100 text-amber-800'
+                                    : 'bg-rose-100 text-rose-800'
+                                }`}
+                            >
+                              {sec.avgPercentage >= 80 ? 'Healthy' : sec.avgPercentage >= 65 ? 'Moderate' : 'Critical'}
+                            </span>
+                          </td>
+                          <td className="py-2 px-2.5 text-[11px] text-slate-500 font-normal">
+                            {sec.avgPercentage >= 80
+                              ? 'Operating within standard hygiene limits. Continue random audit spot-checks.'
+                              : sec.avgPercentage >= 65
+                                ? 'Requires refresher briefing on standard operating procedures for barista staff.'
+                                : 'Immediate supervisor audit and deep cleaning intervention required.'}
+                          </td>
+                          <td className="py-2 px-2.5 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center gap-1.5 justify-end">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setSelectedSectionForModal(sec);
+                                  setSectionModalTab(criticalCount > 0 ? 'critical' : moderateCount > 0 ? 'moderate' : 'all');
+                                  setSectionModalSearch('');
+                                }}
+                                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium transition-all shadow-2xs cursor-pointer ${criticalCount > 0
+                                    ? 'bg-rose-50/60 border border-rose-200 hover:border-rose-400 text-rose-900 hover:bg-rose-100/70'
+                                    : moderateCount > 0
+                                      ? 'bg-amber-50/60 border border-amber-200 hover:border-amber-400 text-amber-900 hover:bg-amber-100/70'
+                                      : 'bg-white border border-slate-200 hover:border-emerald-400 text-slate-700 hover:text-emerald-800 hover:bg-emerald-50/40'
+                                  }`}
+                              >
+                                <span>{shopsCount} Outlets</span>
+                                {criticalCount > 0 ? (
+                                  <span className="px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 text-[9px] font-bold border border-rose-200 inline-flex items-center gap-1">
+                                    <span className="w-1.5 h-1.5 rounded-full bg-rose-600 inline-block animate-pulse"></span>
+                                    {criticalCount} Critical
+                                  </span>
+                                ) : moderateCount > 0 ? (
+                                  <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[9px] font-semibold border border-amber-200">
+                                    {moderateCount} Moderate
+                                  </span>
+                                ) : (
+                                  <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700 text-[9px] font-semibold border border-emerald-200">
+                                    Healthy
+                                  </span>
+                                )}
+                                <span className={criticalCount > 0 ? 'text-rose-600 font-bold' : moderateCount > 0 ? 'text-amber-600 font-bold' : 'text-emerald-600 font-bold'}>&rarr;</span>
+                              </button>
+
+                              {(sec.missingCount || 0) > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setSelectedSectionForModal(sec);
+                                    setSectionModalTab('missing');
+                                    setSectionModalSearch('');
+                                  }}
+                                  className="px-2 py-1 rounded-md text-[11px] font-bold transition-all shadow-2xs cursor-pointer bg-amber-50 border border-amber-300 hover:border-amber-500 text-amber-800 hover:bg-amber-100 inline-flex items-center gap-1"
+                                  title={`${sec.missingCount} audited outlet(s) missing this section. Click to view list.`}
+                                >
+                                  <span className="w-1.5 h-1.5 rounded-full bg-amber-500 inline-block animate-pulse"></span>
+                                  {sec.missingCount} Missing
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -1739,13 +2373,12 @@ const Dashboard = () => {
                         </td>
                         <td className="py-2 px-2.5 text-center">
                           <span
-                            className={`px-1.5 py-0.2 rounded-full font-medium text-[9px] ${
-                              ['A+', 'A'].includes(a.overallGrade)
+                            className={`px-1.5 py-0.2 rounded-full font-medium text-[9px] ${['A+', 'A'].includes(a.overallGrade)
                                 ? 'bg-emerald-100 text-emerald-800'
                                 : a.overallGrade === 'B'
-                                ? 'bg-blue-100 text-blue-800'
-                                : 'bg-rose-100 text-rose-800'
-                            }`}
+                                  ? 'bg-blue-100 text-blue-800'
+                                  : 'bg-rose-100 text-rose-800'
+                              }`}
                           >
                             {a.overallGrade || '—'}
                           </span>
@@ -1760,9 +2393,8 @@ const Dashboard = () => {
                           {a.durationMinutes ? `${a.durationMinutes} min` : '—'}
                         </td>
                         <td className="py-2 px-2.5 text-center">
-                          <span className={`px-1.5 py-0.2 rounded text-[9px] font-normal ${
-                            a.signaturedBy === 'owner' ? 'bg-purple-100 text-purple-800' : 'bg-slate-100 text-slate-600'
-                          }`}>
+                          <span className={`px-1.5 py-0.2 rounded text-[9px] font-normal ${a.signaturedBy === 'owner' ? 'bg-purple-100 text-purple-800' : 'bg-slate-100 text-slate-600'
+                            }`}>
                             {a.signaturedBy || 'unverified'}
                           </span>
                         </td>
@@ -1797,7 +2429,10 @@ const Dashboard = () => {
           {/* Compliance Matrix Summary Cards */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div
-              onClick={() => setIsCriticalModalOpen(true)}
+              onClick={() => {
+                setCriticalFilterTab('expired');
+                setIsCriticalModalOpen(true);
+              }}
               className="bg-rose-50 border border-rose-200 p-3 rounded-lg flex items-center justify-between cursor-pointer hover:bg-rose-100/60 hover:border-rose-300 transition-all group"
               title="Click to view critical shop list popup"
             >
@@ -1918,9 +2553,8 @@ const Dashboard = () => {
                     <div
                       key={shop._id}
                       onClick={() => navigate('/addshop', { state: { shop, isEdit: true } })}
-                      className={`flex items-center justify-between p-2.5 rounded-md border transition-colors cursor-pointer ${
-                        isExpired ? 'bg-rose-50/40 border-rose-200 hover:bg-rose-50' : 'bg-slate-50 border-slate-100 hover:bg-blue-50/40'
-                      }`}
+                      className={`flex items-center justify-between p-2.5 rounded-md border transition-colors cursor-pointer ${isExpired ? 'bg-rose-50/40 border-rose-200 hover:bg-rose-50' : 'bg-slate-50 border-slate-100 hover:bg-blue-50/40'
+                        }`}
                     >
                       <div className="min-w-0 pr-1.5">
                         <p className="text-xs font-medium text-slate-800 truncate">{shop.shopName}</p>
@@ -1929,9 +2563,8 @@ const Dashboard = () => {
                         </p>
                       </div>
                       <span
-                        className={`text-[9px] font-medium px-1.5 py-0.2 rounded whitespace-nowrap ${
-                          isExpired ? 'bg-rose-100 text-rose-800' : 'bg-blue-100 text-blue-800'
-                        }`}
+                        className={`text-[9px] font-medium px-1.5 py-0.2 rounded whitespace-nowrap ${isExpired ? 'bg-rose-100 text-rose-800' : 'bg-blue-100 text-blue-800'
+                          }`}
                       >
                         {isExpired ? `Expired ${Math.abs(days)}d ago` : `${days}d left`}
                       </span>
@@ -2009,13 +2642,12 @@ const Dashboard = () => {
                         <div className="flex items-center justify-between">
                           <h4 className="text-xs font-medium text-slate-800 truncate">{route.name}</h4>
                           <span
-                            className={`text-[9px] font-medium px-1.5 py-0.2 rounded-full ${
-                              isHigh
+                            className={`text-[9px] font-medium px-1.5 py-0.2 rounded-full ${isHigh
                                 ? 'bg-emerald-100 text-emerald-800'
                                 : isMid
-                                ? 'bg-amber-100 text-amber-800'
-                                : 'bg-rose-100 text-rose-800'
-                            }`}
+                                  ? 'bg-amber-100 text-amber-800'
+                                  : 'bg-rose-100 text-rose-800'
+                              }`}
                           >
                             {isHigh ? 'On Track' : isMid ? 'Progressing' : 'Behind'}
                           </span>
@@ -2202,16 +2834,14 @@ const Dashboard = () => {
                 <button
                   type="button"
                   onClick={() => setAttendanceRoleFilter('all')}
-                  className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors flex items-center gap-1 cursor-pointer ${
-                    attendanceRoleFilter === 'all'
+                  className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors flex items-center gap-1 cursor-pointer ${attendanceRoleFilter === 'all'
                       ? 'bg-slate-800 text-white shadow-2xs'
                       : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                  }`}
+                    }`}
                 >
                   <span>All Roles</span>
-                  <span className={`text-[10px] px-1.5 py-0.2 rounded-full ${
-                    attendanceRoleFilter === 'all' ? 'bg-slate-700 text-white' : 'bg-slate-200 text-slate-700'
-                  }`}>
+                  <span className={`text-[10px] px-1.5 py-0.2 rounded-full ${attendanceRoleFilter === 'all' ? 'bg-slate-700 text-white' : 'bg-slate-200 text-slate-700'
+                    }`}>
                     {attendanceRoleGroups.counts.all}
                   </span>
                 </button>
@@ -2219,17 +2849,15 @@ const Dashboard = () => {
                 <button
                   type="button"
                   onClick={() => setAttendanceRoleFilter('auditor')}
-                  className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors flex items-center gap-1 cursor-pointer ${
-                    attendanceRoleFilter === 'auditor'
+                  className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors flex items-center gap-1 cursor-pointer ${attendanceRoleFilter === 'auditor'
                       ? 'bg-blue-600 text-white shadow-2xs'
                       : 'bg-blue-50 text-blue-700 hover:bg-blue-100'
-                  }`}
+                    }`}
                 >
                   <FaUserCheck className="w-3 h-3" />
                   <span>Auditors</span>
-                  <span className={`text-[10px] px-1.5 py-0.2 rounded-full ${
-                    attendanceRoleFilter === 'auditor' ? 'bg-blue-700 text-white' : 'bg-blue-200/70 text-blue-800'
-                  }`}>
+                  <span className={`text-[10px] px-1.5 py-0.2 rounded-full ${attendanceRoleFilter === 'auditor' ? 'bg-blue-700 text-white' : 'bg-blue-200/70 text-blue-800'
+                    }`}>
                     {attendanceRoleGroups.counts.auditor}
                   </span>
                 </button>
@@ -2237,17 +2865,15 @@ const Dashboard = () => {
                 <button
                   type="button"
                   onClick={() => setAttendanceRoleFilter('employee')}
-                  className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors flex items-center gap-1 cursor-pointer ${
-                    attendanceRoleFilter === 'employee'
+                  className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors flex items-center gap-1 cursor-pointer ${attendanceRoleFilter === 'employee'
                       ? 'bg-amber-600 text-white shadow-2xs'
                       : 'bg-amber-50 text-amber-800 hover:bg-amber-100'
-                  }`}
+                    }`}
                 >
                   <FaUsers className="w-3 h-3" />
                   <span>Employees</span>
-                  <span className={`text-[10px] px-1.5 py-0.2 rounded-full ${
-                    attendanceRoleFilter === 'employee' ? 'bg-amber-700 text-white' : 'bg-amber-200/70 text-amber-900'
-                  }`}>
+                  <span className={`text-[10px] px-1.5 py-0.2 rounded-full ${attendanceRoleFilter === 'employee' ? 'bg-amber-700 text-white' : 'bg-amber-200/70 text-amber-900'
+                    }`}>
                     {attendanceRoleGroups.counts.employee}
                   </span>
                 </button>
@@ -2255,17 +2881,15 @@ const Dashboard = () => {
                 <button
                   type="button"
                   onClick={() => setAttendanceRoleFilter('super-admin')}
-                  className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors flex items-center gap-1 cursor-pointer ${
-                    attendanceRoleFilter === 'super-admin'
+                  className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors flex items-center gap-1 cursor-pointer ${attendanceRoleFilter === 'super-admin'
                       ? 'bg-purple-600 text-white shadow-2xs'
                       : 'bg-purple-50 text-purple-700 hover:bg-purple-100'
-                  }`}
+                    }`}
                 >
                   <FaUserShield className="w-3 h-3" />
                   <span>Admins</span>
-                  <span className={`text-[10px] px-1.5 py-0.2 rounded-full ${
-                    attendanceRoleFilter === 'super-admin' ? 'bg-purple-700 text-white' : 'bg-purple-200/70 text-purple-900'
-                  }`}>
+                  <span className={`text-[10px] px-1.5 py-0.2 rounded-full ${attendanceRoleFilter === 'super-admin' ? 'bg-purple-700 text-white' : 'bg-purple-200/70 text-purple-900'
+                    }`}>
                     {attendanceRoleGroups.counts['super-admin']}
                   </span>
                 </button>
@@ -2425,9 +3049,8 @@ const Dashboard = () => {
                   return (
                     <div
                       key={c._id}
-                      className={`p-2.5 rounded-md border flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
-                        isOverdue ? 'bg-rose-50/30 border-rose-200' : 'bg-slate-50 border-slate-200'
-                      }`}
+                      className={`p-2.5 rounded-md border flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${isOverdue ? 'bg-rose-50/30 border-rose-200' : 'bg-slate-50 border-slate-200'
+                        }`}
                     >
                       <div>
                         <div className="flex items-center gap-1.5">
@@ -2470,13 +3093,12 @@ const Dashboard = () => {
 
                       <div className="flex items-center gap-1.5 self-end sm:self-center">
                         <span
-                          className={`text-[9px] font-medium px-2 py-0.5 rounded-full ${
-                            ['Resolved', 'Closed', 'Completed'].includes(c.status)
+                          className={`text-[9px] font-medium px-2 py-0.5 rounded-full ${['Resolved', 'Closed', 'Completed'].includes(c.status)
                               ? 'bg-emerald-100 text-emerald-800'
                               : c.status === 'In Progress'
-                              ? 'bg-blue-100 text-blue-800'
-                              : 'bg-amber-100 text-amber-800'
-                          }`}
+                                ? 'bg-blue-100 text-blue-800'
+                                : 'bg-amber-100 text-amber-800'
+                            }`}
                         >
                           {c.status}
                         </span>
@@ -2563,7 +3185,7 @@ const Dashboard = () => {
                 onClick={() => {
                   setIsCriticalModalOpen(false);
                   setCriticalSearchQuery('');
-                  setCriticalFilterTab('all');
+                  setCriticalFilterTab('score');
                 }}
                 className="text-slate-400 hover:text-slate-700 bg-white/80 hover:bg-white rounded-full p-1.5 shadow-2xs transition-colors cursor-pointer"
                 aria-label="Close modal"
@@ -2596,19 +3218,24 @@ const Dashboard = () => {
 
               <div className="flex items-center gap-1 bg-white p-0.5 rounded-md border border-slate-200 text-xs font-normal">
                 {[
-                  { id: 'all', label: `All (${allCriticalShops.length})` },
-                  { id: 'score', label: `Low Score (${allCriticalShops.filter((s) => s.averageRating !== null && s.averageRating !== undefined && s.averageRating < 3.0).length})` },
-                  { id: 'expired', label: `Expired Stock (${allCriticalShops.filter((s) => s.hasExpiredStock).length})` },
+                  {
+                    id: 'score',
+                    label: `Critical Score <60% (${allCriticalShops.filter((s) => s.averageRating !== null && s.averageRating !== undefined && s.averageRating < 3.0).length})`,
+                  },
+                  {
+                    id: 'expired',
+                    label: `Expired Stock (${allCriticalShops.filter((s) => s.hasExpiredStock).length})`,
+                  },
+                  { id: 'all', label: `All Flagged (${allCriticalShops.length})` },
                 ].map((tab) => (
                   <button
                     key={tab.id}
                     type="button"
                     onClick={() => setCriticalFilterTab(tab.id)}
-                    className={`px-2 py-1 rounded text-[11px] font-medium transition-all ${
-                      criticalFilterTab === tab.id
+                    className={`px-2 py-1 rounded text-[11px] font-medium transition-all ${criticalFilterTab === tab.id
                         ? 'bg-rose-600 text-white shadow-2xs'
                         : 'text-slate-600 hover:text-slate-900'
-                    }`}
+                      }`}
                   >
                     {tab.label}
                   </button>
@@ -2631,11 +3258,10 @@ const Dashboard = () => {
                         </h4>
                         {shop.grade && (
                           <span
-                            className={`text-[9px] font-bold px-1.5 py-0.2 rounded ${
-                              shop.grade === 'D'
+                            className={`text-[9px] font-bold px-1.5 py-0.2 rounded ${shop.grade === 'D'
                                 ? 'bg-rose-100 text-rose-800 border border-rose-300'
                                 : 'bg-amber-100 text-amber-800 border border-amber-300'
-                            }`}
+                              }`}
                           >
                             Grade {shop.grade}
                           </span>
@@ -2749,8 +3375,981 @@ const Dashboard = () => {
                   onClick={() => {
                     setIsCriticalModalOpen(false);
                     setCriticalSearchQuery('');
-                    setCriticalFilterTab('all');
+                    setCriticalFilterTab('score');
                   }}
+                  className="px-4 py-1.5 bg-slate-800 hover:bg-slate-900 text-white rounded-md text-xs font-medium transition-colors shadow-xs cursor-pointer"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── Interactive Stats Data Popup Modal ── */}
+      {statsModal.isOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-3 sm:p-4 animate-in fade-in duration-150">
+          <div className="bg-white rounded-xl max-w-3xl sm:max-w-4xl w-full shadow-2xl overflow-hidden border border-slate-200 flex flex-col max-h-[88vh] animate-in zoom-in-95 duration-150">
+            {/* Modal Header */}
+            <div
+              className={`px-4 py-3 border-b flex justify-between items-center ${statsModal.type === 'coverage'
+                  ? 'border-red-100 bg-gradient-to-r from-red-50 to-slate-50'
+                  : statsModal.type === 'quality'
+                    ? 'border-amber-100 bg-gradient-to-r from-amber-50 to-orange-50'
+                    : statsModal.type === 'duration'
+                      ? 'border-indigo-100 bg-gradient-to-r from-indigo-50 to-blue-50'
+                      : statsModal.type === 'alerts'
+                        ? 'border-purple-100 bg-gradient-to-r from-purple-50 to-fuchsia-50'
+                        : 'border-emerald-100 bg-gradient-to-r from-emerald-50 to-teal-50'
+                }`}
+            >
+              <div className="flex items-center gap-2.5">
+                <span
+                  className={`p-2 rounded-lg text-white shadow-2xs ${statsModal.type === 'coverage'
+                      ? 'bg-red-600'
+                      : statsModal.type === 'quality'
+                        ? 'bg-amber-500'
+                        : statsModal.type === 'duration'
+                          ? 'bg-indigo-600'
+                          : statsModal.type === 'alerts'
+                            ? 'bg-purple-600'
+                            : 'bg-emerald-600'
+                    }`}
+                >
+                  {statsModal.type === 'coverage' && <ClipboardDocumentCheckIcon className="w-4 h-4" />}
+                  {statsModal.type === 'quality' && <FaStar className="w-4 h-4" />}
+                  {statsModal.type === 'duration' && <ClockIcon className="w-4 h-4" />}
+                  {statsModal.type === 'alerts' && <FaStoreSlash className="w-4 h-4" />}
+                  {statsModal.type === 'lifecycle' && <FaTasks className="w-4 h-4" />}
+                </span>
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h3 className="text-sm font-semibold text-slate-800">
+                      {statsModal.type === 'coverage' && 'Network Outlets Coverage'}
+                      {statsModal.type === 'quality' && 'Franchise Outlet Quality Index & Ratings'}
+                      {statsModal.type === 'duration' && 'Field Audit Duration & SLA Compliance'}
+                      {statsModal.type === 'alerts' && 'Urgent Interventions & Risk Alerts'}
+                      {statsModal.type === 'lifecycle' && 'Audit Operational Lifecycle Pipeline'}
+                    </h3>
+                    <span
+                      className={`text-[10px] font-semibold px-2 py-0.2 rounded-full border ${statsModal.type === 'coverage'
+                          ? 'bg-red-100 text-red-800 border-red-200'
+                          : statsModal.type === 'quality'
+                            ? 'bg-amber-100 text-amber-800 border-amber-200'
+                            : statsModal.type === 'duration'
+                              ? 'bg-indigo-100 text-indigo-800 border-indigo-200'
+                              : statsModal.type === 'alerts'
+                                ? 'bg-purple-100 text-purple-800 border-purple-200'
+                                : 'bg-emerald-100 text-emerald-800 border-emerald-200'
+                        }`}
+                    >
+                      {statsModal.type === 'coverage' && `${filteredCoverageData.length} Outlets`}
+                      {statsModal.type === 'quality' && `${filteredQualityData.length} Outlets`}
+                      {statsModal.type === 'duration' && `${filteredDurationData.length} Audits`}
+                      {statsModal.type === 'alerts' && `${filteredAlertsData.length} Alerts`}
+                      {statsModal.type === 'lifecycle' && `${filteredLifecycleData.length} Audits`}
+                    </span>
+                  </div>
+                  <p className="text-[10px] text-slate-500 font-normal mt-0.5">
+                    {statsModal.type === 'coverage' && `${uniqueShopsAudited} of ${shopCount} outlets audited in period (${coverageRate}%)`}
+                    {statsModal.type === 'quality' && `Average rating: ${avgScore}/5 (${avgPercentage}%) • Pass rate: ${passRate}%`}
+                    {statsModal.type === 'duration' && `Average duration: ${avgDurationMinutes} mins • Target SLA: 45 mins`}
+                    {statsModal.type === 'alerts' && `${expiredOutlets.length} expired stock outlets • ${complaintsSummary.overdue || 0} overdue complaints`}
+                    {statsModal.type === 'lifecycle' && `${auditsCount} audits tracked in selected period`}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={closeStatsModal}
+                className="text-slate-400 hover:text-slate-700 bg-white/80 hover:bg-white rounded-full p-1.5 shadow-2xs transition-colors cursor-pointer"
+                aria-label="Close modal"
+              >
+                <XMarkIcon className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Modal Search & SubTabs Toolbar */}
+            <div className="px-4 py-2.5 border-b border-slate-100 bg-slate-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="relative flex-1">
+                <MagnifyingGlassIcon className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  placeholder={
+                    statsModal.type === 'coverage'
+                      ? 'Search outlets by name, district, taluk, or owner...'
+                      : statsModal.type === 'quality'
+                        ? 'Search rated outlets by name, district, or taluk...'
+                        : statsModal.type === 'duration'
+                          ? 'Search audits by outlet, district, or auditor...'
+                          : statsModal.type === 'alerts'
+                            ? 'Search alerts by outlet name or complaint details...'
+                            : 'Search audits by outlet, status, or auditor...'
+                  }
+                  value={statsModal.searchQuery}
+                  onChange={(e) => setStatsModal((prev) => ({ ...prev, searchQuery: e.target.value }))}
+                  className="w-full pl-8 pr-7 py-1.5 text-xs bg-white rounded-md border border-slate-200 outline-none focus:ring-1 focus:ring-red-500 font-normal"
+                />
+                {statsModal.searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setStatsModal((prev) => ({ ...prev, searchQuery: '' }))}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 text-xs"
+                  >
+                    ✕
+                  </button>
+                )}
+              </div>
+
+              {/* Sub-Tabs according to modal type */}
+              <div className="flex items-center gap-1 bg-white p-0.5 rounded-md border border-slate-200 text-xs font-normal overflow-x-auto">
+                {statsModal.type === 'coverage' &&
+                  [
+                    { id: 'all', label: `All (${coverageData.length})` },
+                    { id: 'audited', label: `Audited (${coverageData.filter((s) => s.isAudited).length})` },
+                    { id: 'pending', label: `Pending (${coverageData.filter((s) => !s.isAudited).length})` },
+                  ].map((tab) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setStatsModal((prev) => ({ ...prev, activeSubTab: tab.id }))}
+                      className={`px-2.5 py-1 rounded text-[11px] font-medium whitespace-nowrap transition-all cursor-pointer ${statsModal.activeSubTab === tab.id
+                          ? 'bg-red-600 text-white shadow-2xs'
+                          : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+                        }`}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+
+                {statsModal.type === 'quality' &&
+                  [
+                    { id: 'all', label: `All (${qualityData.length})` },
+                    { id: 'pinnacle', label: `Pinnacle A+ (${healthSegments.pinnacle})` },
+                    { id: 'healthy', label: `Healthy A (${healthSegments.healthy})` },
+                    { id: 'watchlist', label: `Watchlist B (${healthSegments.watchlist})` },
+                    { id: 'critical', label: `Critical C/D (${healthSegments.critical})` },
+                  ].map((tab) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setStatsModal((prev) => ({ ...prev, activeSubTab: tab.id }))}
+                      className={`px-2.5 py-1 rounded text-[11px] font-medium whitespace-nowrap transition-all cursor-pointer ${statsModal.activeSubTab === tab.id
+                          ? 'bg-amber-600 text-white shadow-2xs'
+                          : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+                        }`}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+
+                {statsModal.type === 'duration' &&
+                  [
+                    { id: 'all', label: `All (${durationData.length})` },
+                    { id: 'sla_met', label: `Within SLA (${durationData.filter((a) => a.withinSLA).length})` },
+                    { id: 'sla_breached', label: `Over SLA (${durationData.filter((a) => !a.withinSLA).length})` },
+                  ].map((tab) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setStatsModal((prev) => ({ ...prev, activeSubTab: tab.id }))}
+                      className={`px-2.5 py-1 rounded text-[11px] font-medium whitespace-nowrap transition-all cursor-pointer ${statsModal.activeSubTab === tab.id
+                          ? 'bg-indigo-600 text-white shadow-2xs'
+                          : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+                        }`}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+
+                {statsModal.type === 'alerts' &&
+                  [
+                    { id: 'all', label: `All (${alertsData.all.length})` },
+                    { id: 'expired', label: `Expired Stock (${alertsData.expired.length})` },
+                    { id: 'complaints', label: `Complaints (${alertsData.complaints.length})` },
+                  ].map((tab) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setStatsModal((prev) => ({ ...prev, activeSubTab: tab.id }))}
+                      className={`px-2.5 py-1 rounded text-[11px] font-medium whitespace-nowrap transition-all cursor-pointer ${statsModal.activeSubTab === tab.id
+                          ? 'bg-purple-600 text-white shadow-2xs'
+                          : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+                        }`}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+
+                {statsModal.type === 'lifecycle' &&
+                  [
+                    { id: 'all', label: `All (${lifecycleData.length})` },
+                    { id: 'approved', label: `Approved (${approvedCount})` },
+                    { id: 'completed', label: `Completed (${completedCount})` },
+                    { id: 'pending_approval', label: `Approval (${pendingApprovalCount})` },
+                    { id: 'in_progress', label: `In Progress (${inProgressCount})` },
+                    { id: 'pending', label: `Scheduled (${pendingCount})` },
+                  ].map((tab) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setStatsModal((prev) => ({ ...prev, activeSubTab: tab.id }))}
+                      className={`px-2 py-1 rounded text-[11px] font-medium whitespace-nowrap transition-all cursor-pointer ${statsModal.activeSubTab === tab.id
+                          ? 'bg-slate-800 text-white shadow-2xs'
+                          : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+                        }`}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+              </div>
+            </div>
+
+            {/* Modal Body: List View */}
+            <div className="p-4 overflow-y-auto space-y-2 flex-1 custom-scrollbar">
+              {/* Coverage View */}
+              {statsModal.type === 'coverage' &&
+                (filteredCoverageData.length > 0 ? (
+                  filteredCoverageData.map((shop) => (
+                    <div
+                      key={shop._id}
+                      className="p-3 rounded-lg border border-slate-200 hover:border-red-300 bg-white hover:bg-red-50/20 transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs group"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <h4 className="text-xs font-semibold text-slate-800 truncate group-hover:text-red-900 transition-colors">
+                            {shop.shopName}
+                          </h4>
+                          {shop.district && (
+                            <span className="text-[10px] font-medium px-1.5 py-0.2 rounded bg-slate-100 text-slate-700">
+                              {shop.district}
+                            </span>
+                          )}
+                          {shop.taluk && (
+                            <span className="text-[10px] font-medium px-1.5 py-0.2 rounded bg-slate-100 text-slate-600">
+                              Taluk: {shop.taluk}
+                            </span>
+                          )}
+                          <span
+                            className={`text-[9px] font-bold px-1.5 py-0.2 rounded ${shop.isAudited
+                                ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                                : 'bg-amber-100 text-amber-800 border border-amber-300'
+                              }`}
+                          >
+                            {shop.isAudited ? 'Audited in Period' : 'Pending Coverage'}
+                          </span>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 mt-1 text-[11px] text-slate-500 font-normal">
+                          {shop.address && <span>{shop.address}</span>}
+                          {shop.ownerName && <span>Owner: {shop.ownerName}</span>}
+                          {shop.phone && <span>Tel: {shop.phone}</span>}
+                        </div>
+
+                        {shop.isAudited && (
+                          <div className="mt-1 flex items-center gap-2 text-[10px] text-slate-600 font-medium">
+                            {shop.rating != null && (
+                              <span className="text-amber-600">★ {shop.rating} / 5</span>
+                            )}
+                            {shop.percentage != null && (
+                              <span className="text-emerald-700">({shop.percentage}%)</span>
+                            )}
+                            {shop.grade && (
+                              <span className="px-1 bg-slate-100 rounded text-slate-700 font-semibold">
+                                Grade {shop.grade}
+                              </span>
+                            )}
+                            {shop.latestAudit?.auditDate && (
+                              <span className="text-slate-400 font-normal">
+                                Latest: {dayjs(shop.latestAudit.auditDate).format('DD MMM YYYY')}
+                              </span>
+                            )}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {shop.latestAudit?._id && (
+                          <Link
+                            to={`/audit-v2/detail/${shop.latestAudit._id}`}
+                            onClick={closeStatsModal}
+                            className="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-medium rounded-md transition-colors"
+                          >
+                            View Audit
+                          </Link>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            closeStatsModal();
+                            navigate(`/myshop/${shop._id}`);
+                          }}
+                          className="px-2.5 py-1.5 bg-red-600 hover:bg-red-700 text-white text-xs font-medium rounded-md shadow-xs transition-colors cursor-pointer"
+                        >
+                          View Shop
+                        </button>
+                      </div>
+                    </div>
+                  ))
+                ) : (
+                  <div className="text-center py-10 text-slate-400">
+                    <ClipboardDocumentCheckIcon className="w-8 h-8 mx-auto mb-2 text-slate-300" />
+                    <p className="text-xs">No matching outlets found in coverage filter.</p>
+                  </div>
+                ))}
+
+              {/* Quality View */}
+              {statsModal.type === 'quality' &&
+                (filteredQualityData.length > 0 ? (
+                  filteredQualityData.map((shop, i) => (
+                    <div
+                      key={shop._id || i}
+                      className="p-3 rounded-lg border border-slate-200 hover:border-amber-300 bg-white hover:bg-amber-50/20 transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs group"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <h4 className="text-xs font-semibold text-slate-800 truncate group-hover:text-amber-900 transition-colors">
+                            {shop.shopName}
+                          </h4>
+                          {shop.district && (
+                            <span className="text-[10px] font-medium px-1.5 py-0.2 rounded bg-slate-100 text-slate-700">
+                              {shop.district}
+                            </span>
+                          )}
+                          {shop.taluk && (
+                            <span className="text-[10px] font-medium px-1.5 py-0.2 rounded bg-slate-100 text-slate-600">
+                              Taluk: {shop.taluk}
+                            </span>
+                          )}
+                          <span
+                            className={`text-[9px] font-bold px-1.5 py-0.2 rounded ${shop.tier === 'pinnacle'
+                                ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                                : shop.tier === 'healthy'
+                                  ? 'bg-teal-100 text-teal-800 border border-teal-300'
+                                  : shop.tier === 'watchlist'
+                                    ? 'bg-amber-100 text-amber-800 border border-amber-300'
+                                    : 'bg-rose-100 text-rose-800 border border-rose-300'
+                              }`}
+                          >
+                            Grade {shop.grade || (shop.tier === 'pinnacle' ? 'A+' : shop.tier === 'healthy' ? 'A' : shop.tier === 'watchlist' ? 'B' : 'C/D')}
+                          </span>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 mt-1 text-[11px] text-slate-500 font-normal">
+                          {shop.address && <span>{shop.address}</span>}
+                          {shop.phone && <span>Tel: {shop.phone}</span>}
+                          {shop.auditCount && <span>{shop.auditCount} Audits Recorded</span>}
+                          {shop.latestAuditDate && (
+                            <span>Latest: {dayjs(shop.latestAuditDate).format('DD MMM YYYY')}</span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-3 shrink-0">
+                        <div className="text-right">
+                          <div className="flex items-baseline gap-1 justify-end">
+                            <span className="text-base font-bold text-amber-600">{shop.averageRating ?? '—'}</span>
+                            <span className="text-[10px] text-slate-400">/ 5</span>
+                          </div>
+                          <span className="text-[10px] font-medium text-slate-500">
+                            {shop.percentage ? `${shop.percentage}%` : `${Math.round(((shop.averageRating || 0) / 5) * 100)}%`}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            closeStatsModal();
+                            navigate(`/myshop/${shop._id}`);
+                          }}
+                          className="px-2.5 py-1.5 bg-amber-600 hover:bg-amber-700 text-white text-xs font-medium rounded-md shadow-xs transition-colors cursor-pointer"
+                        >
+                          View Shop
+                        </button>
+                      </div>
+                    </div>
+                  ))
+                ) : (
+                  <div className="text-center py-10 text-slate-400">
+                    <FaStar className="w-8 h-8 mx-auto mb-2 text-slate-300" />
+                    <p className="text-xs">No outlets found matching selected quality filter.</p>
+                  </div>
+                ))}
+
+              {/* Duration View */}
+              {statsModal.type === 'duration' &&
+                (filteredDurationData.length > 0 ? (
+                  filteredDurationData.map((audit) => (
+                    <div
+                      key={audit._id}
+                      className="p-3 rounded-lg border border-slate-200 hover:border-indigo-300 bg-white hover:bg-indigo-50/20 transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs group"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <h4 className="text-xs font-semibold text-slate-800 truncate group-hover:text-indigo-900 transition-colors">
+                            {audit.shop?.shopName || 'Outlet'}
+                          </h4>
+                          {audit.shop?.district && (
+                            <span className="text-[10px] font-medium px-1.5 py-0.2 rounded bg-slate-100 text-slate-700">
+                              {audit.shop.district}
+                            </span>
+                          )}
+                          <span
+                            className={`text-[9px] font-bold px-1.5 py-0.2 rounded ${audit.withinSLA
+                                ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                                : 'bg-rose-100 text-rose-800 border border-rose-300'
+                              }`}
+                          >
+                            {audit.withinSLA ? 'Within 45m SLA' : `Over SLA (+${audit.calculatedDuration - 45}m)`}
+                          </span>
+                          {audit.overallGrade && (
+                            <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-slate-100 text-slate-700">
+                              Grade {audit.overallGrade}
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 mt-1 text-[11px] text-slate-500 font-normal">
+                          <span>Auditor: <strong className="text-slate-700">{audit.auditor?.name || '—'}</strong></span>
+                          {audit.inTime && <span>In: {dayjs(audit.inTime).format('hh:mm A')}</span>}
+                          {audit.outTime && <span>Out: {dayjs(audit.outTime).format('hh:mm A')}</span>}
+                          <span>Date: {dayjs(audit.auditDate).format('DD MMM YYYY')}</span>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-3 shrink-0">
+                        <div className="text-right">
+                          <span className={`text-base font-bold ${audit.withinSLA ? 'text-indigo-600' : 'text-rose-600'}`}>
+                            {audit.calculatedDuration}
+                          </span>
+                          <span className="text-[10px] text-slate-400 ml-0.5">mins</span>
+                        </div>
+                        <Link
+                          to={`/audit-v2/detail/${audit._id}`}
+                          onClick={closeStatsModal}
+                          className="px-2.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium rounded-md shadow-xs transition-colors"
+                        >
+                          Report
+                        </Link>
+                      </div>
+                    </div>
+                  ))
+                ) : (
+                  <div className="text-center py-10 text-slate-400">
+                    <ClockIcon className="w-8 h-8 mx-auto mb-2 text-slate-300" />
+                    <p className="text-xs">No audit records found matching duration criteria.</p>
+                  </div>
+                ))}
+
+              {/* Alerts View */}
+              {statsModal.type === 'alerts' &&
+                (filteredAlertsData.length > 0 ? (
+                  filteredAlertsData.map((item, i) => (
+                    <div
+                      key={item._id || i}
+                      className="p-3 rounded-lg border border-slate-200 hover:border-purple-300 bg-white hover:bg-purple-50/20 transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs group"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <h4 className="text-xs font-semibold text-slate-800 truncate group-hover:text-purple-900 transition-colors">
+                            {item.title}
+                          </h4>
+                          <span
+                            className={`text-[9px] font-bold px-1.5 py-0.2 rounded ${item.alertType === 'expired'
+                                ? 'bg-purple-100 text-purple-800 border border-purple-300'
+                                : 'bg-rose-100 text-rose-800 border border-rose-300'
+                              }`}
+                          >
+                            {item.alertType === 'expired' ? 'Expired Product Alert' : 'Complaint SLA'}
+                          </span>
+                          {item.badge && (
+                            <span className="text-[10px] font-medium text-slate-600 bg-slate-100 px-1.5 py-0.2 rounded">
+                              {item.badge}
+                            </span>
+                          )}
+                        </div>
+
+                        {item.alertType === 'expired' && item.expiredProducts && (
+                          <div className="mt-1 flex flex-wrap gap-1">
+                            {item.expiredProducts.slice(0, 4).map((ep, epIdx) => (
+                              <span key={epIdx} className="text-[10px] bg-purple-50 text-purple-700 border border-purple-200 px-1.5 py-0.2 rounded">
+                                {ep.name}: {ep.details}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+
+                        {item.alertType === 'complaint' && (
+                          <div className="mt-1 text-[11px] text-slate-600 font-normal">
+                            {(item.complaint || item.complaintText) && (
+                              <p className="text-slate-800 font-medium line-clamp-2">
+                                {item.complaint || item.complaintText}
+                              </p>
+                            )}
+                            <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 mt-1 text-[10px] text-slate-500">
+                              <span>
+                                Status: <strong className="text-slate-700">{item.status}</strong>
+                              </span>
+                              {item.targetDate && (
+                                <span className={item.isOverdue ? 'text-rose-600 font-semibold' : ''}>
+                                  Target SLA: {dayjs(item.targetDate).format('DD MMM YYYY')}
+                                </span>
+                              )}
+                              {item.responsibility?.name && (
+                                <span>Assignee: <strong className="text-slate-700">{item.responsibility.name}</strong></span>
+                              )}
+                              {item.registeredBy?.name && (
+                                <span>Reported By: {item.registeredBy.name}</span>
+                              )}
+                            </div>
+                            {item.remarks && (
+                              <p className="mt-0.5 text-[10px] text-slate-500 italic line-clamp-1">
+                                Note: {item.remarks}
+                              </p>
+                            )}
+                          </div>
+                        )}
+
+                        <p className="text-[10px] text-slate-400 mt-1 font-normal">
+                          Logged: {dayjs(item.date).format('DD MMM YYYY')}
+                        </p>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {item.alertType === 'expired' && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              closeStatsModal();
+                              setExpiredModal({ isOpen: true, shopData: item });
+                            }}
+                            className="px-2.5 py-1.5 bg-purple-600 hover:bg-purple-700 text-white text-xs font-medium rounded-md shadow-xs transition-colors cursor-pointer"
+                          >
+                            Inspect Items
+                          </button>
+                        )}
+                        {item.alertType === 'complaint' && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              closeStatsModal();
+                              setActiveTab('complaints');
+                            }}
+                            className="px-2.5 py-1.5 bg-rose-600 hover:bg-rose-700 text-white text-xs font-medium rounded-md shadow-xs transition-colors cursor-pointer"
+                          >
+                            View Complaint
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))
+                ) : (
+                  <div className="text-center py-10 text-slate-400">
+                    <FaStoreSlash className="w-8 h-8 mx-auto mb-2 text-slate-300" />
+                    <p className="text-xs">No urgent alerts found in selected category.</p>
+                  </div>
+                ))}
+
+              {/* Lifecycle View */}
+              {statsModal.type === 'lifecycle' &&
+                (filteredLifecycleData.length > 0 ? (
+                  filteredLifecycleData.map((audit) => (
+                    <div
+                      key={audit._id}
+                      className="p-3 rounded-lg border border-slate-200 hover:border-emerald-300 bg-white hover:bg-emerald-50/20 transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs group"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <h4 className="text-xs font-semibold text-slate-800 truncate group-hover:text-emerald-900 transition-colors">
+                            {audit.shop?.shopName || 'Outlet'}
+                          </h4>
+                          {audit.shop?.district && (
+                            <span className="text-[10px] font-medium px-1.5 py-0.2 rounded bg-slate-100 text-slate-700">
+                              {audit.shop.district}
+                            </span>
+                          )}
+                          <span
+                            className={`text-[9px] font-bold px-1.5 py-0.2 rounded capitalize ${audit.normStatus === 'approved'
+                                ? 'bg-cyan-100 text-cyan-800 border border-cyan-300'
+                                : audit.normStatus === 'completed'
+                                  ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                                  : audit.normStatus === 'pending_approval'
+                                    ? 'bg-purple-100 text-purple-800 border border-purple-300'
+                                    : audit.normStatus === 'in_progress'
+                                      ? 'bg-blue-100 text-blue-800 border border-blue-300'
+                                      : 'bg-amber-100 text-amber-800 border border-amber-300'
+                              }`}
+                          >
+                            {audit.normStatus === 'approved' ? 'Approved' : audit.normStatus.replace('_', ' ')}
+                          </span>
+                          {audit.overallGrade && (
+                            <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-slate-100 text-slate-700">
+                              Grade {audit.overallGrade}
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 mt-1 text-[11px] text-slate-500 font-normal">
+                          <span>Auditor: <strong className="text-slate-700">{audit.auditor?.name || '—'}</strong></span>
+                          <span>Audit Date: {dayjs(audit.auditDate).format('DD MMM YYYY')}</span>
+                          {audit.durationMinutes && <span>Duration: {audit.durationMinutes}m</span>}
+                          {audit.signaturedBy && (
+                            <span className="text-[10px] bg-slate-100 text-slate-600 px-1 rounded">
+                              Signed: {audit.signaturedBy}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {(audit.normStatus === 'completed' || audit.normStatus === 'approved' || audit.normStatus === 'pending_approval') && (
+                          <Link
+                            to={`/report-v2/${audit._id}`}
+                            onClick={closeStatsModal}
+                            className={`px-2.5 py-1.5 text-white text-xs font-medium rounded-md shadow-xs transition-colors ${audit.normStatus === 'approved'
+                                ? 'bg-cyan-600 hover:bg-cyan-700'
+                                : audit.normStatus === 'pending_approval'
+                                  ? 'bg-purple-600 hover:bg-purple-700'
+                                  : 'bg-emerald-600 hover:bg-emerald-700'
+                              }`}
+                          >
+                            {audit.normStatus === 'pending_approval' ? 'Review' : 'Report'}
+                          </Link>
+                        )}
+                        {audit.shop?._id && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              closeStatsModal();
+                              navigate(`/myshop/${audit.shop._id}`);
+                            }}
+                            className="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-medium rounded-md transition-colors cursor-pointer"
+                          >
+                            Shop
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))
+                ) : (
+                  <div className="text-center py-10 text-slate-400">
+                    <FaTasks className="w-8 h-8 mx-auto mb-2 text-slate-300" />
+                    <p className="text-xs">No audits found in selected lifecycle status.</p>
+                  </div>
+                ))}
+            </div>
+
+            {/* Modal Footer */}
+            <div className="px-4 py-2.5 border-t border-slate-100 bg-slate-50 flex items-center justify-between text-xs">
+              <span className="text-[11px] text-slate-500 font-normal">
+                {statsModal.type === 'coverage' && (
+                  <>Displaying <strong className="text-slate-700">{filteredCoverageData.length}</strong> of {coverageData.length} network outlets</>
+                )}
+                {statsModal.type === 'quality' && (
+                  <>Displaying <strong className="text-slate-700">{filteredQualityData.length}</strong> of {qualityData.length} rated outlets</>
+                )}
+                {statsModal.type === 'duration' && (
+                  <>Displaying <strong className="text-slate-700">{filteredDurationData.length}</strong> of {durationData.length} tracked audits</>
+                )}
+                {statsModal.type === 'alerts' && (
+                  <>Displaying <strong className="text-slate-700">{filteredAlertsData.length}</strong> of {alertsData.all.length} urgent alerts</>
+                )}
+                {statsModal.type === 'lifecycle' && (
+                  <>Displaying <strong className="text-slate-700">{filteredLifecycleData.length}</strong> of {lifecycleData.length} lifecycle audits</>
+                )}
+              </span>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleExportStatsCSV}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium transition-colors shadow-2xs cursor-pointer"
+                >
+                  <ArrowDownTrayIcon className="w-3.5 h-3.5 text-slate-500" />
+                  <span>Export CSV</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={closeStatsModal}
+                  className="px-4 py-1.5 bg-slate-800 hover:bg-slate-900 text-white rounded-md text-xs font-medium transition-colors shadow-xs cursor-pointer"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* ── Section Performance Outlets Breakdown Modal ── */}
+      {selectedSectionForModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-3 sm:p-4 animate-in fade-in duration-150">
+          <div className="bg-white rounded-xl max-w-3xl sm:max-w-4xl w-full shadow-2xl overflow-hidden border border-slate-200 flex flex-col max-h-[88vh] animate-in zoom-in-95 duration-150">
+            {/* Header */}
+            <div className="px-4 py-3 border-b border-amber-100 bg-gradient-to-r from-amber-50 to-orange-50 flex justify-between items-center">
+              <div className="flex items-center gap-2.5">
+                <span className="p-2 rounded-lg bg-amber-500 text-white shadow-2xs">
+                  <FaLightbulb className="w-4 h-4" />
+                </span>
+                <div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h3 className="text-sm font-semibold text-slate-800">
+                      {selectedSectionForModal.sectionName} — Outlets Performance
+                    </h3>
+                    <span
+                      className={`text-[10px] font-semibold px-2 py-0.2 rounded-full border ${selectedSectionForModal.avgPercentage >= 80
+                          ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
+                          : selectedSectionForModal.avgPercentage >= 65
+                            ? 'bg-amber-100 text-amber-800 border-amber-200'
+                            : 'bg-rose-100 text-rose-800 border-rose-200'
+                        }`}
+                    >
+                      {selectedSectionForModal.avgPercentage}% Avg Compliance
+                    </span>
+                  </div>
+                  <p className="text-[10px] text-slate-500 font-normal mt-0.5">
+                    Individual outlet scores and compliance status for "{selectedSectionForModal.sectionName}"
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedSectionForModal(null)}
+                className="text-slate-400 hover:text-slate-700 bg-white/80 hover:bg-white rounded-full p-1.5 shadow-2xs transition-colors cursor-pointer"
+                aria-label="Close modal"
+              >
+                <XMarkIcon className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Toolbar */}
+            <div className="px-4 py-2.5 border-b border-slate-100 bg-slate-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="relative flex-1">
+                <MagnifyingGlassIcon className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  placeholder="Search outlets by name, district, or taluk..."
+                  value={sectionModalSearch}
+                  onChange={(e) => setSectionModalSearch(e.target.value)}
+                  className="w-full pl-8 pr-7 py-1.5 text-xs bg-white rounded-md border border-slate-200 outline-none focus:ring-1 focus:ring-amber-500 font-normal"
+                />
+                {sectionModalSearch && (
+                  <button
+                    type="button"
+                    onClick={() => setSectionModalSearch('')}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 text-xs"
+                  >
+                    ✕
+                  </button>
+                )}
+              </div>
+
+              {/* Sub-tabs */}
+              <div className="flex items-center gap-1 bg-white p-0.5 rounded-md border border-slate-200 text-xs font-normal overflow-x-auto">
+                {(() => {
+                  const modalShops = selectedSectionForModal.shops || [];
+                  const allCount = modalShops.length || selectedSectionForModal.count || 0;
+                  const critCount =
+                    selectedSectionForModal.criticalShopsCount != null
+                      ? selectedSectionForModal.criticalShopsCount
+                      : modalShops.filter((s) => (s.percentage || 0) < 65).length;
+                  const modCount =
+                    selectedSectionForModal.moderateShopsCount != null
+                      ? selectedSectionForModal.moderateShopsCount
+                      : modalShops.filter((s) => (s.percentage || 0) >= 65 && (s.percentage || 0) < 80).length;
+                  const healthyCount =
+                    selectedSectionForModal.healthyShopsCount != null
+                      ? selectedSectionForModal.healthyShopsCount
+                      : modalShops.filter((s) => (s.percentage || 0) >= 80).length;
+                  const missingCount =
+                    selectedSectionForModal.missingCount != null
+                      ? selectedSectionForModal.missingCount
+                      : (selectedSectionForModal.missingShops || []).length;
+                  const unauditedCount =
+                    selectedSectionForModal.unauditedCount != null
+                      ? selectedSectionForModal.unauditedCount
+                      : (selectedSectionForModal.unauditedShops || []).length;
+
+                  return [
+                    { id: 'all', label: `Audited (${allCount})` },
+                    { id: 'critical', label: `Critical (<65%) (${critCount})` },
+                    { id: 'moderate', label: `Moderate (65-79%) (${modCount})` },
+                    { id: 'healthy', label: `Healthy (>=80%) (${healthyCount})` },
+                    { id: 'missing', label: `Missing Section (${missingCount})` },
+                    { id: 'unaudited', label: `Unaudited (${unauditedCount})` },
+                  ];
+                })().map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setSectionModalTab(tab.id)}
+                    className={`px-2.5 py-1 rounded text-[11px] font-medium whitespace-nowrap transition-all cursor-pointer ${sectionModalTab === tab.id
+                        ? tab.id === 'missing'
+                          ? 'bg-amber-600 text-white shadow-2xs font-semibold'
+                          : 'bg-slate-800 text-white shadow-2xs'
+                        : tab.id === 'missing'
+                          ? 'text-amber-800 bg-amber-50 hover:bg-amber-100 font-semibold border border-amber-200'
+                          : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+                      }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Body */}
+            <div className="p-4 overflow-y-auto space-y-2 flex-1 custom-scrollbar">
+              {filteredSectionShops.length > 0 ? (
+                filteredSectionShops.map((shop, i) => {
+                  const isMissing = shop.healthStatus === 'missing';
+                  const isUnaudited = shop.healthStatus === 'unaudited';
+                  const isCrit = !isMissing && !isUnaudited && (shop.percentage || 0) < 65;
+                  const isMod = !isMissing && !isUnaudited && (shop.percentage || 0) >= 65 && (shop.percentage || 0) < 80;
+
+                  return (
+                    <div
+                      key={shop.auditId || shop.shopId || i}
+                      className={`p-3 rounded-lg border transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs group ${isMissing
+                          ? 'border-amber-300 bg-amber-50/20 hover:bg-amber-50/40 hover:border-amber-400'
+                          : isUnaudited
+                            ? 'border-slate-200 bg-white hover:bg-slate-50 hover:border-slate-300'
+                            : isCrit
+                              ? 'border-rose-200 bg-white hover:bg-rose-50/20 hover:border-rose-300'
+                              : isMod
+                                ? 'border-amber-200 bg-white hover:bg-amber-50/20 hover:border-amber-300'
+                                : 'border-slate-200 bg-white hover:bg-emerald-50/20 hover:border-emerald-300'
+                        }`}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <h4 className="text-xs font-semibold text-slate-800 truncate group-hover:text-amber-900 transition-colors">
+                            {shop.shopName}
+                          </h4>
+                          {shop.district && (
+                            <span className="text-[10px] font-medium px-1.5 py-0.2 rounded bg-slate-100 text-slate-700">
+                              {shop.district}
+                            </span>
+                          )}
+                          {shop.taluk && (
+                            <span className="text-[10px] font-medium px-1.5 py-0.2 rounded bg-slate-100 text-slate-600">
+                              Taluk: {shop.taluk}
+                            </span>
+                          )}
+                          <span
+                            className={`text-[9px] font-bold px-1.5 py-0.2 rounded ${isMissing
+                                ? 'bg-amber-100 text-amber-800 border border-amber-300'
+                                : isUnaudited
+                                  ? 'bg-slate-100 text-slate-700 border border-slate-300'
+                                  : isCrit
+                                    ? 'bg-rose-100 text-rose-800 border border-rose-300'
+                                    : isMod
+                                      ? 'bg-amber-100 text-amber-800 border border-amber-300'
+                                      : 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                              }`}
+                          >
+                            {isMissing
+                              ? 'Section Missing from Audit'
+                              : isUnaudited
+                                ? 'Not Audited In Period'
+                                : isCrit
+                                  ? 'Critical Risk'
+                                  : isMod
+                                    ? 'Moderate Compliance'
+                                    : 'Healthy SOP'}
+                          </span>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 mt-1 text-[11px] text-slate-500 font-normal">
+                          {shop.address && <span>{shop.address}</span>}
+                          {shop.auditorName && (
+                            <span>Auditor: <strong className="text-slate-700">{shop.auditorName}</strong></span>
+                          )}
+                          {shop.auditDate && <span>Audited: {dayjs(shop.auditDate).format('DD MMM YYYY')}</span>}
+                          {isMissing && shop.reason && (
+                            <span className="text-amber-700 font-medium">{shop.reason}</span>
+                          )}
+                          {isUnaudited && <span>Status: Pending Audit Visit</span>}
+                          {shop.score != null && shop.maxScore != null && (
+                            <span>Score: {shop.score} / {shop.maxScore} pts</span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-3 shrink-0">
+                        <div className="text-right">
+                          <div className="flex items-baseline gap-1 justify-end">
+                            <span
+                              className={`text-base font-bold ${isMissing
+                                  ? 'text-amber-600 text-xs'
+                                  : isUnaudited
+                                    ? 'text-slate-400 text-xs'
+                                    : isCrit
+                                      ? 'text-rose-600'
+                                      : isMod
+                                        ? 'text-amber-600'
+                                        : 'text-emerald-600'
+                                }`}
+                            >
+                              {isMissing ? 'Missing' : isUnaudited ? 'Unaudited' : shop.percentage != null ? `${shop.percentage}%` : '—'}
+                            </span>
+                          </div>
+                          <span className="text-[10px] text-slate-400">
+                            {isMissing ? 'Section Status' : isUnaudited ? 'Coverage' : 'Section Score'}
+                          </span>
+                        </div>
+
+                        {shop.auditId && (
+                          <Link
+                            to={`/report-v2/${shop.auditId}`}
+                            onClick={() => setSelectedSectionForModal(null)}
+                            className="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-medium rounded-md transition-colors"
+                          >
+                            Audit Report
+                          </Link>
+                        )}
+                        {shop.shopId && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedSectionForModal(null);
+                              navigate(`/myshop/${shop.shopId}`);
+                            }}
+                            className="px-2.5 py-1.5 bg-amber-600 hover:bg-amber-700 text-white text-xs font-medium rounded-md shadow-xs transition-colors cursor-pointer"
+                          >
+                            View Shop
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })
+              ) : (
+                <div className="text-center py-10 text-slate-400">
+                  <FaLightbulb className="w-8 h-8 mx-auto mb-2 text-slate-300" />
+                  <p className="text-xs">No outlets found matching selected filter criteria.</p>
+                </div>
+              )}
+            </div>
+
+            {/* Footer */}
+            <div className="px-4 py-2.5 border-t border-slate-100 bg-slate-50 flex items-center justify-between text-xs">
+              <span className="text-[11px] text-slate-500 font-normal">
+                Displaying <strong className="text-slate-700">{filteredSectionShops.length}</strong> outlets in{' '}
+                <strong className="capitalize text-slate-700">{sectionModalTab}</strong> filter
+              </span>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleExportSectionShopsCSV}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium transition-colors shadow-2xs cursor-pointer"
+                >
+                  <ArrowDownTrayIcon className="w-3.5 h-3.5 text-slate-500" />
+                  <span>Export CSV</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedSectionForModal(null)}
                   className="px-4 py-1.5 bg-slate-800 hover:bg-slate-900 text-white rounded-md text-xs font-medium transition-colors shadow-xs cursor-pointer"
                 >
                   Close

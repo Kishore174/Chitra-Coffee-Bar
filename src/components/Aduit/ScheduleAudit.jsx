@@ -1,5 +1,31 @@
-import React, { useEffect, useState, useRef } from 'react';
-import { FaCalendarAlt, FaStar, FaStore, FaSearch, FaUserTie, FaMapMarkerAlt, FaCheck, FaTimes } from 'react-icons/fa';
+import React, { useEffect, useState, useRef, useMemo } from 'react';
+import {
+  CalendarIcon,
+  UserGroupIcon,
+  CheckCircleIcon,
+  ClockIcon,
+  ExclamationCircleIcon,
+  ArrowPathIcon,
+  MagnifyingGlassIcon,
+  XMarkIcon,
+  BuildingStorefrontIcon,
+  PlusIcon,
+  TrashIcon,
+  MapPinIcon,
+  CheckIcon,
+  ArrowRightIcon,
+  SparklesIcon,
+} from '@heroicons/react/24/outline';
+import {
+  FaStar,
+  FaExclamationTriangle,
+  FaRoute,
+  FaStoreSlash,
+  FaCheck,
+  FaTimes,
+  FaUserTie,
+  FaCalendarAlt,
+} from 'react-icons/fa';
 import dayjs from 'dayjs';
 import toast from 'react-hot-toast';
 import Loader from '../Loader';
@@ -8,29 +34,60 @@ import { assignManualAuditsV2, deleteAuditV2, approveAuditV2 } from '../../API/a
 import { getAllAuditors } from '../../API/auditor';
 import { getRoute } from '../../API/createRoute';
 import { getExpiryAlerts } from '../../API/dashboard';
-import { FaStoreSlash } from 'react-icons/fa';
+
+const EXPIRY_DAYS = 30;
 
 const ScheduleAudit = () => {
   const [shops, setShops] = useState([]);
   const [auditors, setAuditors] = useState([]);
   const [routes, setRoutes] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+
+  // Filter & Search States
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedRouteId, setSelectedRouteId] = useState('');
+  const [activeFilter, setActiveFilter] = useState('all'); // 'all' | 'overdue' | 'expired_products' | 'low_rating' | 'no_audit'
+
+  // Auditor & Date Selection (for Dispatch)
   const [selectedAuditorId, setSelectedAuditorId] = useState('');
-  const [deleteModal, setDeleteModal] = useState({ isOpen: false, auditId: null, shopName: '' });
-  const [expiredProductsModal, setExpiredProductsModal] = useState({ isOpen: false, shopName: '', products: [] });
   const [selectedDayIndex, setSelectedDayIndex] = useState(0);
 
-  const [filterNoAudit, setFilterNoAudit] = useState(false);
-  const [filterExpiry, setFilterExpiry] = useState(false);
-  const [filterLowRate, setFilterLowRate] = useState(false);
-  const [filterAgeing, setFilterAgeing] = useState(false);
+  // Mobile View Tab: 'outlets' | 'dispatch' | 'scheduled'
+  const [mobileTab, setMobileTab] = useState('outlets');
 
-  const EXPIRY_DAYS = 30;
+  // Selected Shops Queue (Batch Selection without drag-and-drop)
+  const [selectedShopIds, setSelectedShopIds] = useState([]);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  // Modals
+  const [deleteModal, setDeleteModal] = useState({ isOpen: false, auditId: null, shopName: '' });
+  const [expiredProductsModal, setExpiredProductsModal] = useState({ isOpen: false, shopName: '', products: [] });
+
   const baseDataRef = useRef({ shops: [], auditors: [], routes: [], expiry: [] });
-
   const fetchedRef = useRef(false);
+
+  // 7 dates starting today
+  const weekDates = useMemo(() => {
+    const dates = [];
+    const curr = dayjs();
+    for (let i = 0; i < 7; i++) {
+      dates.push(curr.add(i, 'day'));
+    }
+    return dates;
+  }, []);
+
+  const dayShortLabels = useMemo(() => {
+    return weekDates.map((d, index) => {
+      const isToday = index === 0;
+      return {
+        date: d,
+        label: isToday ? 'Today' : d.format('ddd (D MMM)'),
+        shortDay: d.format('ddd'),
+        dayNum: d.format('D'),
+      };
+    });
+  }, [weekDates]);
 
   useEffect(() => {
     if (!fetchedRef.current) {
@@ -40,7 +97,9 @@ const ScheduleAudit = () => {
   }, []);
 
   const fetchData = async (refreshOnly = false) => {
-    setLoading(true);
+    if (!refreshOnly) setLoading(true);
+    else setIsRefreshing(true);
+
     try {
       let shopsData, auditorsData, routesData, expiredProductAlerts;
 
@@ -49,10 +108,10 @@ const ScheduleAudit = () => {
           getAllShops({ withLatestAudit: true }),
           getAllAuditors({ withFutureAudits: true }),
           getRoute(),
-          getExpiryAlerts()
+          getExpiryAlerts(),
         ]);
         shopsData = shopsRes?.data || [];
-        auditorsData = (auditorsRes?.data || []).filter(a => a.role === 'auditor');
+        auditorsData = (auditorsRes?.data || []).filter((a) => a.role === 'auditor');
         routesData = routesRes?.data || [];
         expiredProductAlerts = expiryRes?.data?.expiredProductAlerts || [];
 
@@ -60,28 +119,32 @@ const ScheduleAudit = () => {
           shops: shopsData,
           auditors: auditorsData,
           routes: routesData,
-          expiry: expiredProductAlerts
+          expiry: expiredProductAlerts,
         };
       } else {
         const [shopsRes, auditorsRes] = await Promise.all([
           getAllShops({ withLatestAudit: true }),
-          getAllAuditors({ withFutureAudits: true })
+          getAllAuditors({ withFutureAudits: true }),
         ]);
         shopsData = shopsRes?.data || [];
-        auditorsData = (auditorsRes?.data || []).filter(a => a.role === 'auditor');
+        auditorsData = (auditorsRes?.data || []).filter((a) => a.role === 'auditor');
         routesData = baseDataRef.current.routes;
         expiredProductAlerts = baseDataRef.current.expiry;
       }
-      const expiredProductShops = expiredProductAlerts.map(s => s._id);
 
-      const enhancedAuditors = auditorsData.map(auditor => {
+      const expiredProductShops = expiredProductAlerts.map((s) => s._id);
+
+      const enhancedAuditors = auditorsData.map((auditor) => {
         return { ...auditor, allAudits: auditor.allAudits || [] };
       });
 
       setAuditors(enhancedAuditors);
+      if (!selectedAuditorId && enhancedAuditors.length > 0) {
+        setSelectedAuditorId(enhancedAuditors[0]._id);
+      }
       setRoutes(routesData);
 
-      const processedShops = shopsData.map(shop => {
+      const processedShops = shopsData.map((shop) => {
         const latestAudit = shop.latestAudit || null;
 
         let rating = null;
@@ -96,7 +159,7 @@ const ScheduleAudit = () => {
           rating = latestAudit.overallRating || latestAudit.rating || 0;
           auditDate = dayjs(latestAudit.auditDate);
           expiryDate = auditDate.add(EXPIRY_DAYS, 'day');
-          
+
           const now = dayjs();
           ageingDays = now.diff(auditDate, 'day');
           const daysToExpiry = expiryDate.diff(now, 'day');
@@ -119,8 +182,8 @@ const ScheduleAudit = () => {
         }
 
         const hasExpiredProducts = expiredProductShops.includes(shop._id);
-        const expiredProductsList = hasExpiredProducts 
-          ? (expiredProductAlerts.find(s => s._id === shop._id)?.expiredProducts || [])
+        const expiredProductsList = hasExpiredProducts
+          ? expiredProductAlerts.find((s) => s._id === shop._id)?.expiredProducts || []
           : [];
 
         return {
@@ -135,7 +198,6 @@ const ScheduleAudit = () => {
           badgeText,
           hasExpiredProducts,
           expiredProductsList,
-          assignedAuditorId: null // Track where it's dropped
         };
       });
 
@@ -144,7 +206,7 @@ const ScheduleAudit = () => {
         if (a.latestAudit && !b.latestAudit) return 1;
         if (a.isExpired && !b.isExpired) return -1;
         if (!a.isExpired && b.isExpired) return 1;
-        
+
         const ratingA = a.rating || 0;
         const ratingB = b.rating || 0;
         if (ratingA !== ratingB) return ratingA - ratingB;
@@ -159,64 +221,189 @@ const ScheduleAudit = () => {
       toast.error('Failed to load data: ' + err.message);
     } finally {
       setLoading(false);
+      setIsRefreshing(false);
     }
   };
 
-  const handleDragStart = (e, shopId) => {
-    e.dataTransfer.setData('shopId', shopId);
-    e.target.classList.add('opacity-50');
-  };
+  // Selected route and route shops
+  const selectedRoute = useMemo(() => {
+    return routes.find((r) => r._id === selectedRouteId);
+  }, [routes, selectedRouteId]);
 
-  const handleViewExpiredProducts = (shop) => {
-    setExpiredProductsModal({
-      isOpen: true,
-      shopName: shop.shopName,
-      products: shop.expiredProductsList
+  const shopsInSelectedRoute = useMemo(() => {
+    return selectedRoute ? (selectedRoute.shops || []).map((s) => s._id || s) : null;
+  }, [selectedRoute]);
+
+  // Currently selected auditor
+  const activeAuditor = useMemo(() => {
+    return auditors.find((a) => a._id === selectedAuditorId) || null;
+  }, [auditors, selectedAuditorId]);
+
+  // Audits already scheduled for the active auditor on the selected day
+  const existingAuditsForDay = useMemo(() => {
+    if (!activeAuditor || !weekDates[selectedDayIndex]) return [];
+    const targetDate = weekDates[selectedDayIndex];
+    const startOfDay = targetDate.startOf('day');
+    const endOfDay = targetDate.endOf('day');
+
+    return (activeAuditor.allAudits || []).filter((a) => {
+      const aDate = dayjs(a.auditDate);
+      return aDate.isAfter(startOfDay) && aDate.isBefore(endOfDay);
+    });
+  }, [activeAuditor, weekDates, selectedDayIndex]);
+
+  // Set of shop IDs already scheduled for the chosen day across any auditor
+  const alreadyScheduledShopIds = useMemo(() => {
+    const scheduled = new Set();
+    const targetDate = weekDates[selectedDayIndex];
+    if (!targetDate) return scheduled;
+
+    const startOfDay = targetDate.startOf('day');
+    const endOfDay = targetDate.endOf('day');
+
+    auditors.forEach((auditor) => {
+      (auditor.allAudits || []).forEach((a) => {
+        const aDate = dayjs(a.auditDate);
+        if (aDate.isAfter(startOfDay) && aDate.isBefore(endOfDay)) {
+          if (a.shop?._id) scheduled.add(a.shop._id.toString());
+          else if (a.shop) scheduled.add(a.shop.toString());
+        }
+      });
+    });
+
+    return scheduled;
+  }, [auditors, weekDates, selectedDayIndex]);
+
+  // Filtered Shops List for Selection
+  const filteredShops = useMemo(() => {
+    return shops.filter((s) => {
+      // 1. Route filter
+      if (shopsInSelectedRoute && !shopsInSelectedRoute.includes(s._id)) return false;
+
+      // 2. Active filter pills
+      if (activeFilter === 'no_audit' && s.latestAudit) return false;
+      if (activeFilter === 'expired_products' && !s.hasExpiredProducts) return false;
+      if (activeFilter === 'low_rating' && (s.rating === null || s.rating >= 3)) return false;
+      if (activeFilter === 'overdue' && !(s.badgeType === 'expired' || s.badgeType === 'warning')) return false;
+
+      // 3. Search query
+      if (searchTerm.trim()) {
+        const q = searchTerm.toLowerCase();
+        const shopName = s.shopName?.toLowerCase() || '';
+        const ownerName = s.ownerName?.toLowerCase() || '';
+        const district = s.district?.toLowerCase() || '';
+        const taluk = s.taluk?.toLowerCase() || '';
+        const address = s.address?.toLowerCase() || '';
+        const phone = s.phone || '';
+
+        return (
+          shopName.includes(q) ||
+          ownerName.includes(q) ||
+          district.includes(q) ||
+          taluk.includes(q) ||
+          address.includes(q) ||
+          phone.includes(q)
+        );
+      }
+
+      return true;
+    });
+  }, [shops, shopsInSelectedRoute, activeFilter, searchTerm]);
+
+  // Overall Operational Metrics
+  const summaryMetrics = useMemo(() => {
+    const totalOutlets = shops.length;
+    let overdueCount = 0;
+    let expiredProductsCount = 0;
+    let lowRatingCount = 0;
+    let noAuditCount = 0;
+
+    shops.forEach((s) => {
+      if (!s.latestAudit) noAuditCount++;
+      if (s.badgeType === 'expired' || s.badgeType === 'warning') overdueCount++;
+      if (s.hasExpiredProducts) expiredProductsCount++;
+      if (s.rating !== null && s.rating < 3) lowRatingCount++;
+    });
+
+    return {
+      totalOutlets,
+      overdueCount,
+      expiredProductsCount,
+      lowRatingCount,
+      noAuditCount,
+      auditorCount: auditors.length,
+    };
+  }, [shops, auditors]);
+
+  // Selection Handlers (Batch operations, No Drag & Drop!)
+  const handleToggleShop = (shopId) => {
+    setSelectedShopIds((prev) => {
+      if (prev.includes(shopId)) {
+        return prev.filter((id) => id !== shopId);
+      } else {
+        return [...prev, shopId];
+      }
     });
   };
 
-  const handleDragEnd = (e) => {
-    e.target.classList.remove('opacity-50');
+  const handleSelectAllFiltered = () => {
+    const unselectedFilteredIds = filteredShops
+      .filter((s) => !alreadyScheduledShopIds.has(s._id.toString()))
+      .map((s) => s._id);
+
+    // Merge without duplicates
+    setSelectedShopIds((prev) => Array.from(new Set([...prev, ...unselectedFilteredIds])));
   };
 
-  const handleDragOver = (e) => {
-    e.preventDefault(); // Necessary to allow dropping
+  const handleClearSelection = () => {
+    setSelectedShopIds([]);
   };
 
-  const handleDrop = async (e, auditorId) => {
-    e.preventDefault();
-    const shopId = e.dataTransfer.getData('shopId');
-    if (!shopId) return;
+  // Submit Schedule Batch
+  const handleConfirmSchedule = async () => {
+    if (!selectedAuditorId) {
+      toast.error('Please select an auditor first');
+      return;
+    }
+    if (selectedShopIds.length === 0) {
+      toast.error('Please select at least one shop to schedule');
+      return;
+    }
 
-    // Check if already assigned to this auditor
-    const shop = shops.find(s => s._id === shopId);
-    if (shop?.assignedAuditorId === auditorId) return;
-
-    setShops(prevShops => prevShops.map(s => 
-      s._id === shopId ? { ...s, assignedAuditorId: auditorId } : s
-    ));
-    
-    // We removed the toast here so it doesn't spam on drag and drop. 
-    // They can click "Schedule" to finalize.
-  };
-
-  const handleScheduleAuditor = async (auditor, assignedShops) => {
-    if (assignedShops.length === 0) return;
-
+    setIsSubmitting(true);
     try {
-      const shopIds = assignedShops.map(s => s._id);
-      const auditDate = weekDates[selectedDayIndex];
-      await assignManualAuditsV2({ auditorId: auditor._id, shopIds, auditDate });
-      toast.success(`Successfully scheduled ${assignedShops.length} shop(s) for ${auditor.name} on ${dayShortLabels[selectedDayIndex]}`);
-      fetchData(true); // Refresh only audits
+      const auditDate = weekDates[selectedDayIndex].toDate();
+      await assignManualAuditsV2({
+        auditorId: selectedAuditorId,
+        shopIds: selectedShopIds,
+        auditDate,
+      });
+
+      const auditorName = activeAuditor?.name || 'Auditor';
+      const dayLabel = dayShortLabels[selectedDayIndex].label;
+      toast.success(`Successfully dispatched ${selectedShopIds.length} audit(s) to ${auditorName} on ${dayLabel}`);
+
+      setSelectedShopIds([]);
+      fetchData(true);
     } catch (err) {
-      toast.error(`Failed to schedule for ${auditor.name}: ` + (err.response?.data?.message || err.message));
-      setShops(prevShops => prevShops.map(s => 
-        s.assignedAuditorId === auditor._id ? { ...s, assignedAuditorId: null } : s
-      ));
+      toast.error('Failed to schedule audits: ' + (err.response?.data?.message || err.message));
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
+  // Approve single audit
+  const handleApproveAudit = async (auditId) => {
+    try {
+      await approveAuditV2(auditId);
+      toast.success('Audit approved successfully');
+      fetchData(true);
+    } catch (err) {
+      toast.error('Failed to approve audit: ' + (err.response?.data?.message || err.message));
+    }
+  };
+
+  // Remove audit modal
   const handleRemoveAudit = (auditId, shopName) => {
     setDeleteModal({ isOpen: true, auditId, shopName });
   };
@@ -225,314 +412,732 @@ const ScheduleAudit = () => {
     const { auditId, shopName } = deleteModal;
     try {
       await deleteAuditV2(auditId);
-      toast.success(`Successfully removed scheduled audit for ${shopName}`);
-      fetchData(true); // Refresh only audits
+      toast.success(`Removed scheduled audit for ${shopName}`);
+      fetchData(true);
     } catch (err) {
-      toast.error(`Failed to remove audit: ` + (err.response?.data?.message || err.message));
+      toast.error('Failed to remove audit: ' + (err.response?.data?.message || err.message));
     } finally {
       setDeleteModal({ isOpen: false, auditId: null, shopName: '' });
     }
   };
 
-  const handleApproveAudit = async (auditId) => {
-    try {
-      await approveAuditV2(auditId);
-      toast.success('Audit approved successfully');
-      fetchData(true); // Refresh only audits
-    } catch (err) {
-      toast.error(`Failed to approve audit: ` + (err.response?.data?.message || err.message));
-    }
+  const handleViewExpiredProducts = (shop) => {
+    setExpiredProductsModal({
+      isOpen: true,
+      shopName: shop.shopName,
+      products: shop.expiredProductsList || [],
+    });
   };
-
-  const selectedRoute = routes.find(r => r._id === selectedRouteId);
-  const shopsInSelectedRoute = selectedRoute ? selectedRoute.shops.map(s => s._id) : null;
-
-  const unassignedShops = shops.filter(s => {
-    if (s.assignedAuditorId) return false;
-    if (searchTerm && !s.shopName?.toLowerCase().includes(searchTerm.toLowerCase()) && !s.ownerName?.toLowerCase().includes(searchTerm.toLowerCase())) return false;
-    if (shopsInSelectedRoute && !shopsInSelectedRoute.includes(s._id)) return false;
-
-    if (filterNoAudit && s.latestAudit) return false;
-    if (filterExpiry && !s.hasExpiredProducts) return false;
-    if (filterLowRate && (s.rating === null || s.rating >= 3)) return false;
-    if (filterAgeing && !(s.badgeType === 'expired' || s.badgeType === 'warning')) return false;
-
-    return true;
-  });
-
-  const getWeekDates = () => {
-    const dates = [];
-    const curr = new Date();
-    for (let i = 0; i < 7; i++) {
-      const nextDate = new Date(curr);
-      nextDate.setDate(curr.getDate() + i);
-      dates.push(nextDate);
-    }
-    return dates;
-  };
-  const weekDates = getWeekDates();
-  const dayShortLabels = weekDates.map(d => {
-    const dayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-    const monthNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-    return `${dayNames[d.getDay()]} (${d.getDate()} ${monthNames[d.getMonth()]})`;
-  });
 
   return (
-    <div className="p-4 md:p-8 h-full w-full flex flex-col overflow-hidden bg-white">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-4 flex-shrink-0">
-        <div className="flex items-center gap-3">
-          <div className="bg-red-600 text-white p-2.5 rounded-xl shadow-sm">
-            <FaCalendarAlt size={18} />
-          </div>
+    <div className="min-h-screen poppins-regular text-slate-700 text-xs pb-24 font-sans">
+      <div className="max-w-7xl mx-auto space-y-3 sm:space-y-4">
+
+        {/* ── 1. Top Header & Dispatch Controls (Dashboard Design Pattern) ── */}
+        <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-3 bg-white p-3.5 rounded-lg border border-slate-200/80 shadow-xs">
           <div>
-            <h1 className="text-2xl font-bold text-gray-900 tracking-tight">Schedule Audit</h1>
-            <p className="text-sm text-gray-500 mt-0.5">Drag and drop shops to assign auditors</p>
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <span className="h-2 w-2 rounded-full bg-red-600 animate-pulse"></span>
+              <span className="text-[10px] font-medium uppercase tracking-wider text-red-600">
+                AUDIT DISPATCH & FIELD SCHEDULER
+              </span>
+              <span className="px-1.5 py-0.2 rounded bg-slate-100 text-[9px] font-medium text-slate-500 border border-slate-200">
+                V2 Quality System
+              </span>
+            </div>
+            <h1 className="text-lg sm:text-xl font-semibold text-slate-800 tracking-tight mt-0.5">
+              Franchise Audit Scheduler
+            </h1>
+            <p className="text-[11px] text-slate-400 mt-0.5 font-normal">
+              Direct batch dispatch, route filtering, compliance risk allocation, and auditor workload balancing.
+            </p>
+          </div>
+
+          {/* Action Toolbar */}
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Quick Refresh */}
+            <button
+              onClick={() => fetchData(true)}
+              title="Refresh Data"
+              className="p-1.5 rounded-md border border-slate-200 text-slate-600 hover:bg-slate-50 hover:text-red-600 transition-colors bg-white shadow-xs"
+            >
+              <ArrowPathIcon className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin text-red-600' : ''}`} />
+            </button>
           </div>
         </div>
-      </div>
 
-      {loading ? (
-        <Loader />
-      ) : (
-        <div className="flex flex-1 gap-6 overflow-hidden">
-          
-          {/* Left Column: Shops List */}
-          <div className="w-1/3 flex flex-col bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
-            <div className="p-4 border-b border-gray-100 bg-gray-50 flex-shrink-0">
-              <h2 className="font-semibold text-gray-800 mb-3 flex items-center gap-2">
-                <FaStore className="text-gray-500" /> 
-                Available Shops ({unassignedShops.length})
-              </h2>
-              <div className="flex flex-col gap-2">
-                <div className="flex flex-wrap gap-2 mb-1">
-                  <button
-                    onClick={() => setFilterNoAudit(!filterNoAudit)}
-                    className={`px-2 py-1 text-xs rounded-full border transition-colors ${filterNoAudit ? 'bg-red-50 text-red-600 border-red-200' : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-50'}`}
-                  >
-                    No Audit
-                  </button>
-                  <button
-                    onClick={() => setFilterExpiry(!filterExpiry)}
-                    className={`px-2 py-1 text-xs rounded-full border transition-colors ${filterExpiry ? 'bg-red-50 text-red-600 border-red-200' : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-50'}`}
-                  >
-                    Expired Products
-                  </button>
-                  <button
-                    onClick={() => setFilterLowRate(!filterLowRate)}
-                    className={`px-2 py-1 text-xs rounded-full border transition-colors ${filterLowRate ? 'bg-red-50 text-red-600 border-red-200' : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-50'}`}
-                  >
-                    Low Rating (&lt;3)
-                  </button>
-                  <button
-                    onClick={() => setFilterAgeing(!filterAgeing)}
-                    className={`px-2 py-1 text-xs rounded-full border transition-colors ${filterAgeing ? 'bg-red-50 text-red-600 border-red-200' : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-50'}`}
-                  >
-                    Ageing (Overdue)
-                  </button>
-                </div>
-                <select
-                  value={selectedRouteId}
-                  onChange={(e) => setSelectedRouteId(e.target.value)}
-                  className="w-full px-3 py-2 text-sm bg-white border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-red-500"
-                >
-                  <option value="">All Routes</option>
-                  {routes.map(r => (
-                    <option key={r._id} value={r._id}>{r.name}</option>
-                  ))}
-                </select>
-                <div className="relative">
-                  <FaSearch className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-sm" />
-                  <input
-                    type="text"
-                    placeholder="Search available shops..."
-                    value={searchTerm}
-                    onChange={(e) => setSearchTerm(e.target.value)}
-                    className="w-full pl-9 pr-4 py-2 text-sm bg-white border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-red-500"
-                  />
-                </div>
-              </div>
+        {/* ── 2. Top Summary Metrics (Dashboard Pattern) ── */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-3">
+          {/* Total Outlets */}
+          <div
+            onClick={() => setActiveFilter('all')}
+            className={`bg-white p-2.5 sm:p-3 rounded-lg border transition-all cursor-pointer shadow-xs hover:shadow-md group ${
+              activeFilter === 'all' ? 'border-red-500 ring-1 ring-red-400' : 'border-slate-200 hover:border-slate-300'
+            }`}
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] font-medium text-slate-400 uppercase tracking-wider truncate">
+                Network Outlets
+              </span>
+              <span className="p-1.5 rounded-md bg-red-50 text-red-600 group-hover:bg-red-600 group-hover:text-white transition-colors shrink-0">
+                <BuildingStorefrontIcon className="w-3.5 h-3.5" />
+              </span>
             </div>
-
-            <div className="flex-1 overflow-y-auto p-4 space-y-3 bg-gray-50/50"
-                 onDragOver={handleDragOver}
-                 onDrop={(e) => handleDrop(e, null)} // Allow dropping back to unassigned
-            >
-              {unassignedShops.length === 0 ? (
-                <div className="text-center text-gray-400 text-sm py-10">No available shops found.</div>
-              ) : (
-                unassignedShops.map(shop => (
-                  <ShopCard 
-                    key={shop._id} 
-                    shop={shop} 
-                    onDragStart={(e) => handleDragStart(e, shop._id)}
-                    onDragEnd={handleDragEnd}
-                    onViewExpiredProducts={handleViewExpiredProducts}
-                  />
-                ))
-              )}
+            <div className="mt-1">
+              <h3 className="text-lg sm:text-xl font-semibold text-slate-800">{summaryMetrics.totalOutlets}</h3>
+              <p className="text-[10px] text-slate-400 mt-0.5 truncate">Franchise network</p>
             </div>
           </div>
 
-          {/* Right Column: Auditor Cart */}
-          <div className="w-2/3 flex flex-col bg-gray-50 rounded-2xl border border-gray-200 p-4 overflow-hidden">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-4 flex-shrink-0">
-              <h2 className="font-semibold text-gray-800 flex items-center gap-2">
-                <FaUserTie className="text-gray-500" /> 
-                Auditor Cart
-              </h2>
-              <select
-                value={selectedAuditorId}
-                onChange={(e) => setSelectedAuditorId(e.target.value)}
-                className="w-full sm:w-1/2 px-3 py-2 text-sm bg-white border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-red-500"
+          {/* Overdue / Expiring */}
+          <div
+            onClick={() => setActiveFilter('overdue')}
+            className={`bg-white p-2.5 sm:p-3 rounded-lg border transition-all cursor-pointer shadow-xs hover:shadow-md group ${
+              activeFilter === 'overdue' ? 'border-amber-500 ring-1 ring-amber-400' : 'border-slate-200 hover:border-amber-300'
+            }`}
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] font-medium text-amber-600 uppercase tracking-wider truncate">
+                Ageing &gt; 30d
+              </span>
+              <span className="p-1.5 rounded-md bg-amber-50 text-amber-600 group-hover:bg-amber-500 group-hover:text-white transition-colors shrink-0">
+                <ClockIcon className="w-3.5 h-3.5" />
+              </span>
+            </div>
+            <div className="mt-1">
+              <h3 className="text-lg sm:text-xl font-semibold text-amber-700">{summaryMetrics.overdueCount}</h3>
+              <p className="text-[10px] text-slate-400 mt-0.5 truncate">Requires visit</p>
+            </div>
+          </div>
+
+          {/* Expired Stock Alerts */}
+          <div
+            onClick={() => setActiveFilter('expired_products')}
+            className={`bg-white p-2.5 sm:p-3 rounded-lg border transition-all cursor-pointer shadow-xs hover:shadow-md group ${
+              activeFilter === 'expired_products' ? 'border-rose-500 ring-1 ring-rose-400' : 'border-slate-200 hover:border-rose-300'
+            }`}
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] font-medium text-rose-600 uppercase tracking-wider truncate">
+                Expired Stock
+              </span>
+              <span className="p-1.5 rounded-md bg-rose-50 text-rose-600 group-hover:bg-rose-600 group-hover:text-white transition-colors shrink-0">
+                <FaExclamationTriangle className="w-3.5 h-3.5" />
+              </span>
+            </div>
+            <div className="mt-1">
+              <h3 className="text-lg sm:text-xl font-semibold text-rose-600">{summaryMetrics.expiredProductsCount}</h3>
+              <p className="text-[10px] text-slate-400 mt-0.5 truncate">Priority check</p>
+            </div>
+          </div>
+
+          {/* Available Auditors */}
+          <div className="bg-white p-2.5 sm:p-3 rounded-lg border border-slate-200 shadow-xs hover:shadow-md group">
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] font-medium text-slate-400 uppercase tracking-wider truncate">
+                Inspectors
+              </span>
+              <span className="p-1.5 rounded-md bg-blue-50 text-blue-600 group-hover:bg-blue-600 group-hover:text-white transition-colors shrink-0">
+                <UserGroupIcon className="w-3.5 h-3.5" />
+              </span>
+            </div>
+            <div className="mt-1">
+              <h3 className="text-lg sm:text-xl font-semibold text-slate-800">{summaryMetrics.auditorCount}</h3>
+              <p className="text-[10px] text-slate-400 mt-0.5 truncate">Active roster</p>
+            </div>
+          </div>
+        </div>
+
+        {/* ── Mobile Navigation Tabs (Easy Mobile Access) ── */}
+        <div className="lg:hidden flex items-center bg-white p-1 rounded-lg border border-slate-200/80 shadow-xs gap-1">
+          <button
+            type="button"
+            onClick={() => setMobileTab('outlets')}
+            className={`flex-1 py-2 px-1.5 rounded-md font-semibold text-xs flex items-center justify-center gap-1 transition-all ${
+              mobileTab === 'outlets'
+                ? 'bg-red-600 text-white shadow-xs'
+                : 'text-slate-600 hover:bg-slate-50'
+            }`}
+          >
+            <BuildingStorefrontIcon className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">1. Outlets ({filteredShops.length})</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setMobileTab('dispatch')}
+            className={`flex-1 py-2 px-1.5 rounded-md font-semibold text-xs flex items-center justify-center gap-1 transition-all relative ${
+              mobileTab === 'dispatch'
+                ? 'bg-red-600 text-white shadow-xs'
+                : 'text-slate-600 hover:bg-slate-50'
+            }`}
+          >
+            <UserGroupIcon className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">2. Dispatch</span>
+            {selectedShopIds.length > 0 && (
+              <span
+                className={`ml-1 px-1.5 py-0.2 rounded-full text-[9px] font-bold ${
+                  mobileTab === 'dispatch' ? 'bg-white text-red-600' : 'bg-red-600 text-white'
+                }`}
               >
-                <option value="">Select Auditor...</option>
-                {auditors.map(a => (
-                  <option key={a._id} value={a._id}>{a.name}</option>
-                ))}
-              </select>
+                {selectedShopIds.length}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setMobileTab('scheduled')}
+            className={`flex-1 py-2 px-1.5 rounded-md font-semibold text-xs flex items-center justify-center gap-1 transition-all ${
+              mobileTab === 'scheduled'
+                ? 'bg-red-600 text-white shadow-xs'
+                : 'text-slate-600 hover:bg-slate-50'
+            }`}
+          >
+            <ClockIcon className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">3. Scheduled ({existingAuditsForDay.length})</span>
+          </button>
+        </div>
+
+        {/* ── 3. Main Workspace: Responsive Layout ── */}
+        {loading ? (
+          <div className="bg-white rounded-lg p-12 border border-slate-200/80 shadow-xs flex items-center justify-center min-h-[350px]">
+            <Loader />
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+
+            {/* ══════════════════════════════════════════════════════════════════════════
+                LEFT PANEL: AVAILABLE OUTLETS POOL (7 Cols on desktop, full width on mobile)
+            ══════════════════════════════════════════════════════════════════════════ */}
+            <div
+              className={`${
+                mobileTab === 'outlets' ? 'flex' : 'hidden'
+              } lg:flex lg:col-span-7 bg-white rounded-lg border border-slate-200/80 shadow-xs overflow-hidden flex-col min-h-[500px]`}
+            >
+              {/* Filter & Search Header */}
+              <div className="p-3 sm:p-3.5 border-b border-slate-200/80 bg-slate-50/50 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-1.5 font-semibold text-xs text-slate-800">
+                    <BuildingStorefrontIcon className="w-4 h-4 text-red-600 shrink-0" />
+                    <span>Select Outlets for Dispatch ({filteredShops.length})</span>
+                  </div>
+
+                  {/* Bulk Select / Deselect Actions */}
+                  <div className="flex items-center gap-2 text-xs">
+                    <button
+                      onClick={handleSelectAllFiltered}
+                      className="text-red-600 hover:text-red-700 font-medium hover:underline text-[11px]"
+                    >
+                      Select All
+                    </button>
+                    {selectedShopIds.length > 0 && (
+                      <>
+                        <span className="text-slate-300">|</span>
+                        <button
+                          onClick={handleClearSelection}
+                          className="text-slate-400 hover:text-slate-600 font-medium text-[11px]"
+                        >
+                          Clear ({selectedShopIds.length})
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+
+                {/* Search & Route Dropdown */}
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                  {/* Search Input */}
+                  <div className="sm:col-span-7 relative">
+                    <MagnifyingGlassIcon className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      placeholder="Search outlet name, owner, district..."
+                      value={searchTerm}
+                      onChange={(e) => setSearchTerm(e.target.value)}
+                      className="w-full pl-9 pr-7 py-2 sm:py-1.5 bg-white border border-slate-200 rounded-md text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:border-red-500 font-medium transition-all"
+                    />
+                    {searchTerm && (
+                      <button
+                        onClick={() => setSearchTerm('')}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1"
+                      >
+                        <XMarkIcon className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Route Filter Dropdown */}
+                  <div className="sm:col-span-5 flex items-center bg-white rounded-md px-2 py-2 sm:py-1.5 border border-slate-200 text-xs">
+                    <FaRoute className="w-3.5 h-3.5 text-slate-400 mr-1.5 shrink-0" />
+                    <select
+                      value={selectedRouteId}
+                      onChange={(e) => setSelectedRouteId(e.target.value)}
+                      className="bg-transparent text-slate-700 outline-none cursor-pointer w-full font-medium text-xs truncate"
+                    >
+                      <option value="">All Field Routes ({routes.length})</option>
+                      {routes.map((r) => (
+                        <option key={r._id} value={r._id}>
+                          {r.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                {/* Filter Pills */}
+                <div className="flex items-center gap-1 overflow-x-auto pb-1 custom-scrollbar">
+                  {[
+                    { id: 'all', label: `All (${summaryMetrics.totalOutlets})` },
+                    { id: 'overdue', label: `Ageing >30d (${summaryMetrics.overdueCount})` },
+                    { id: 'expired_products', label: `Expired Stock (${summaryMetrics.expiredProductsCount})`, badgeColor: 'text-rose-600' },
+                    { id: 'low_rating', label: `Low Rating <3 (${summaryMetrics.lowRatingCount})` },
+                    { id: 'no_audit', label: `No Prior Audit (${summaryMetrics.noAuditCount})` },
+                  ].map((f) => (
+                    <button
+                      key={f.id}
+                      onClick={() => setActiveFilter(f.id)}
+                      className={`px-2.5 py-1.5 sm:py-1 rounded-md text-[11px] font-medium whitespace-nowrap transition-all border ${
+                        activeFilter === f.id
+                          ? 'bg-red-600 text-white border-red-600 shadow-xs'
+                          : 'bg-white text-slate-600 hover:text-slate-900 border-slate-200 hover:bg-slate-50'
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Outlets Scrollable List */}
+              <div className="p-2 sm:p-3 divide-y divide-slate-100 overflow-y-auto max-h-[620px] space-y-2">
+                {filteredShops.length === 0 ? (
+                  <div className="text-center py-12 text-slate-400 text-xs font-normal">
+                    No outlets match the selected criteria.
+                  </div>
+                ) : (
+                  filteredShops.map((shop) => {
+                    const isSelected = selectedShopIds.includes(shop._id);
+                    const isAlreadyScheduled = alreadyScheduledShopIds.has(shop._id.toString());
+
+                    return (
+                      <div
+                        key={shop._id}
+                        onClick={() => !isAlreadyScheduled && handleToggleShop(shop._id)}
+                        className={`pt-2.5 first:pt-0 p-3 sm:p-2.5 rounded-lg border transition-all cursor-pointer flex items-start justify-between gap-2.5 sm:gap-3 ${
+                          isSelected
+                            ? 'bg-red-50/70 border-red-400 ring-2 ring-red-500/30'
+                            : isAlreadyScheduled
+                            ? 'bg-slate-50/70 border-slate-200 opacity-60 cursor-not-allowed'
+                            : 'bg-white border-slate-200/80 hover:border-slate-300 hover:shadow-xs active:bg-slate-50'
+                        }`}
+                      >
+                        {/* Checkbox & Shop Info */}
+                        <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                          <input
+                            type="checkbox"
+                            checked={isSelected}
+                            disabled={isAlreadyScheduled}
+                            onChange={() => {}} // handled by parent onClick
+                            className="mt-1 h-4 w-4 sm:h-3.5 sm:w-3.5 rounded text-red-600 focus:ring-red-500 border-slate-300 cursor-pointer"
+                          />
+
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <h4 className="text-xs font-bold sm:font-semibold text-slate-800 leading-snug">
+                                {shop.shopName}
+                              </h4>
+                              {shop.latestAudit && (
+                                <span
+                                  className={`inline-flex items-center gap-0.5 text-[10px] font-semibold px-1 py-0.2 rounded border ${
+                                    (shop.rating || 0) < 3
+                                      ? 'text-rose-600 bg-rose-50 border-rose-200'
+                                      : 'text-emerald-700 bg-emerald-50 border-emerald-200'
+                                  }`}
+                                >
+                                  <FaStar size={8} /> {Number(shop.rating || 0).toFixed(1)}
+                                </span>
+                              )}
+                              {isAlreadyScheduled && (
+                                <span className="text-[9px] font-semibold px-1.5 py-0.2 rounded bg-blue-50 text-blue-700 border border-blue-200">
+                                  Already Assigned for Date
+                                </span>
+                              )}
+                            </div>
+
+                            <p className="text-[11px] text-slate-400 mt-0.5 flex items-center gap-1.5 flex-wrap font-normal">
+                              <span>{shop.ownerName || 'Owner N/A'}</span>
+                              {shop.district && (
+                                <span className="px-1.5 py-0.2 rounded bg-slate-100 text-[9px] font-medium text-slate-600 border border-slate-200">
+                                  {shop.district}
+                                  {shop.taluk ? `, ${shop.taluk}` : ''}
+                                </span>
+                              )}
+                            </p>
+
+                            <p className="text-[10px] text-slate-400 mt-1 flex items-center gap-1 truncate max-w-sm">
+                              <MapPinIcon className="w-3 h-3 text-slate-400 shrink-0" />
+                              <span className="truncate">{shop.address || 'Address not listed'}</span>
+                            </p>
+
+                            {/* Alert Pills */}
+                            <div className="flex items-center gap-1.5 mt-2 flex-wrap">
+                              {/* Audit Ageing Badge */}
+                              <span
+                                className={`text-[9px] font-semibold px-1.5 py-0.2 rounded-full border ${
+                                  shop.badgeType === 'expired'
+                                    ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                    : shop.badgeType === 'warning'
+                                    ? 'bg-amber-50 text-amber-700 border-amber-200'
+                                    : shop.badgeType === 'good'
+                                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                    : 'bg-slate-50 text-slate-600 border-slate-200'
+                                }`}
+                              >
+                                {shop.badgeText}
+                              </span>
+
+                              {/* Expired Stock Alert */}
+                              {shop.hasExpiredProducts && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleViewExpiredProducts(shop);
+                                  }}
+                                  className="text-[9px] font-semibold px-1.5 py-0.2 rounded-full bg-purple-50 text-purple-700 border border-purple-200 hover:bg-purple-100 transition-colors flex items-center gap-1"
+                                  title="Click to view expired inventory items"
+                                >
+                                  <FaStoreSlash size={9} />
+                                  <span>Expired Stock Flag</span>
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Quick Toggle Action Button */}
+                        <div className="shrink-0 flex items-center">
+                          <button
+                            type="button"
+                            disabled={isAlreadyScheduled}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (!isAlreadyScheduled) handleToggleShop(shop._id);
+                            }}
+                            className={`p-2 sm:p-1.5 rounded-md text-xs font-medium transition-colors ${
+                              isSelected
+                                ? 'bg-red-600 text-white shadow-xs'
+                                : 'bg-slate-100 hover:bg-red-50 hover:text-red-600 text-slate-600'
+                            }`}
+                            title={isSelected ? 'Remove from queue' : 'Add to dispatch queue'}
+                          >
+                            {isSelected ? <CheckIcon className="w-4 h-4 sm:w-3.5 sm:h-3.5" /> : <PlusIcon className="w-4 h-4 sm:w-3.5 sm:h-3.5" />}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
             </div>
 
-            {selectedAuditorId && (
-              <div className="flex gap-2 mb-4 overflow-x-auto pb-1 flex-shrink-0">
-                {dayShortLabels.map((label, index) => (
-                  <button
-                    key={index}
-                    onClick={() => setSelectedDayIndex(index)}
-                    className={`flex-shrink-0 px-3 py-1.5 rounded-full text-xs font-medium transition-colors ${
-                      selectedDayIndex === index
-                        ? "bg-red-600 text-white shadow-sm"
-                        : "bg-white text-gray-600 border border-gray-200 hover:bg-gray-50"
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-            )}
-            
-            <div className="flex-1 overflow-y-auto pr-2">
-              {!selectedAuditorId ? (
-                <div className="flex items-center justify-center h-full text-gray-400 text-sm border-2 border-dashed border-gray-200 rounded-xl">
-                  Please select an auditor to assign shops
+            {/* ══════════════════════════════════════════════════════════════════════════
+                RIGHT PANEL: AUDITOR DISPATCH & SCHEDULE QUEUE (5 Cols on desktop, tabbed on mobile)
+            ══════════════════════════════════════════════════════════════════════════ */}
+            <div
+              className={`${
+                mobileTab !== 'outlets' ? 'block' : 'hidden'
+              } lg:block lg:col-span-5 space-y-4`}
+            >
+
+              {/* Dispatch Controls Card */}
+              <div
+                className={`${
+                  mobileTab === 'dispatch' ? 'block' : 'hidden'
+                } lg:block bg-white rounded-lg border border-slate-200/80 shadow-xs p-4 space-y-4`}
+              >
+                <div className="border-b border-slate-100 pb-2.5">
+                  <div className="flex items-center gap-1.5">
+                    <UserGroupIcon className="w-4 h-4 text-red-600 shrink-0" />
+                    <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-800">
+                      Step 1: Assign Inspector & Date
+                    </h3>
+                  </div>
+                  <p className="text-[11px] text-slate-400 mt-0.5">
+                    Choose the field auditor and assignment date for this batch.
+                  </p>
                 </div>
-              ) : (
-                <div className="flex flex-col h-full">
-                  {auditors.filter(a => a._id === selectedAuditorId).map(auditor => {
-                    const assignedShops = shops.filter(s => s.assignedAuditorId === auditor._id);
-                  
-                  return (
-                    <div 
-                      key={auditor._id}
-                      onDragOver={handleDragOver}
-                      onDrop={(e) => handleDrop(e, auditor._id)}
-                      className="bg-white rounded-xl border border-gray-200 shadow-sm flex flex-col min-h-[250px] transition-colors hover:border-red-300"
+
+                {/* 1. Auditor Selector */}
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 uppercase tracking-wider mb-1">
+                    Select Field Auditor
+                  </label>
+                  <div className="relative">
+                    <select
+                      value={selectedAuditorId}
+                      onChange={(e) => setSelectedAuditorId(e.target.value)}
+                      className="w-full bg-slate-50 border border-slate-200 rounded-md px-3 py-2 text-xs font-semibold text-slate-800 focus:outline-none focus:border-red-500 transition-colors"
                     >
-                      <div className="px-4 py-3 border-b border-gray-100 bg-gray-50/80 rounded-t-xl flex justify-between items-center">
-                        <div className="flex items-center gap-2">
-                          <span className="font-semibold text-gray-800">{auditor.name}</span>
-                          <span className="text-xs font-semibold bg-red-100 text-red-700 px-2 py-0.5 rounded-full" title="Newly Assigned in Cart">
-                            {assignedShops.length} in cart
-                          </span>
-                        </div>
-                        <button 
-                          onClick={() => handleScheduleAuditor(auditor, assignedShops)}
-                          disabled={assignedShops.length === 0}
-                          className="bg-red-600 hover:bg-red-700 disabled:bg-red-300 disabled:cursor-not-allowed text-white px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors shadow-sm"
+                      {auditors.map((a) => {
+                        const totalAudits = (a.allAudits || []).length;
+                        return (
+                          <option key={a._id} value={a._id}>
+                            {a.name} ({totalAudits} total scheduled audits)
+                          </option>
+                        );
+                      })}
+                    </select>
+                  </div>
+                </div>
+
+                {/* 2. Schedule Date Picker (7 Days Strip with horizontal scroll on small screens) */}
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="text-[11px] font-semibold text-slate-600 uppercase tracking-wider">
+                      Assignment Date
+                    </label>
+                    <span className="text-[11px] text-red-600 font-medium truncate ml-2">
+                      {weekDates[selectedDayIndex]?.format('dddd, D MMMM YYYY')}
+                    </span>
+                  </div>
+
+                  <div className="flex gap-1 overflow-x-auto pb-1 custom-scrollbar sm:grid sm:grid-cols-7">
+                    {dayShortLabels.map((d, index) => {
+                      const isSelected = selectedDayIndex === index;
+                      return (
+                        <button
+                          key={index}
+                          type="button"
+                          onClick={() => setSelectedDayIndex(index)}
+                          className={`flex-1 min-w-[44px] flex flex-col items-center justify-center py-2 px-1 rounded-md transition-all text-xs border ${
+                            isSelected
+                              ? 'bg-gradient-to-r from-red-600 to-red-700 text-white font-semibold border-red-600 shadow-xs'
+                              : 'bg-slate-50 text-slate-600 hover:bg-slate-100 border-slate-200'
+                          }`}
                         >
-                          Schedule
+                          <span className={`text-[9px] uppercase ${isSelected ? 'text-red-100' : 'text-slate-400'}`}>
+                            {d.shortDay}
+                          </span>
+                          <span className="text-xs font-bold mt-0.5">{d.dayNum}</span>
                         </button>
-                      </div>
+                      );
+                    })}
+                  </div>
+                </div>
 
-                      {(() => {
-                        const selectedDateStart = dayjs(weekDates[selectedDayIndex]).startOf('day');
-                        const selectedDateEnd = dayjs(weekDates[selectedDayIndex]).endOf('day');
-                        
-                        const dayAudits = auditor.allAudits?.filter(a => {
-                          const aDate = dayjs(a.auditDate);
-                          return aDate.isAfter(selectedDateStart) && aDate.isBefore(selectedDateEnd);
-                        }) || [];
+                {/* 3. Dispatch Queue & Action Trigger */}
+                <div className="pt-2 border-t border-slate-100 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-slate-800">
+                      Batch Dispatch Queue
+                    </span>
+                    <span className="text-xs font-bold text-red-600 bg-red-50 px-2 py-0.5 rounded-full border border-red-100">
+                      {selectedShopIds.length} Outlets Selected
+                    </span>
+                  </div>
 
-                        return dayAudits.length > 0 && (
-                          <div className="px-4 py-2 bg-blue-50 border-b border-blue-100 flex flex-wrap gap-1 items-center">
-                            <span className="text-xs font-semibold text-blue-800 mr-2">Scheduled for {dayShortLabels[selectedDayIndex]} ({dayAudits.length}):</span>
-                            {dayAudits.map((a, idx) => (
-                              <div key={a._id || idx} className={`flex items-center text-[11px] px-2.5 py-1 rounded-md border ${a.status === 'pending_approval' ? 'bg-yellow-50 text-yellow-800 border-yellow-300 shadow-sm' : 'bg-blue-50 text-blue-800 border-blue-200'}`}>
-                                <span className="font-medium">{a.shop?.shopName || 'Unknown Shop'} {a.status === 'pending_approval' ? <span className="font-normal italic text-[10px] opacity-80 ml-1">(Pending Approval)</span> : a.status === 'completed' ? '(Done)' : ''}</span>
-                                {a.status === 'pending_approval' && (
-                                  <button 
-                                    onClick={() => handleApproveAudit(a._id)}
-                                    className="ml-2 bg-green-500 hover:bg-green-600 text-white rounded p-1 transition-colors shadow-sm flex items-center justify-center"
-                                    title="Approve Scheduled Audit"
-                                  >
-                                    <FaCheck size={10} />
-                                  </button>
-                                )}
-                                {a.status !== 'completed' && (
-                                  <button 
-                                    onClick={() => handleRemoveAudit(a._id, a.shop?.shopName)}
-                                    className={`ml-1 hover:text-white rounded p-1 transition-colors shadow-sm flex items-center justify-center ${a.status === 'pending_approval' ? 'text-red-600 bg-red-100 hover:bg-red-500' : 'text-blue-600 hover:bg-blue-600 hover:text-white'}`}
-                                    title="Remove Scheduled Audit"
-                                  >
-                                    <FaTimes size={10} />
-                                  </button>
-                                )}
-                              </div>
-                            ))}
+                  {selectedShopIds.length === 0 ? (
+                    <div className="p-4 bg-slate-50 rounded-md border border-dashed border-slate-200 text-center text-slate-400 text-xs font-normal">
+                      <p>No outlets in dispatch queue.</p>
+                      <button
+                        type="button"
+                        onClick={() => setMobileTab('outlets')}
+                        className="lg:hidden mt-2 inline-flex items-center gap-1 text-red-600 font-semibold text-xs"
+                      >
+                        <span>Select outlets now</span> &rarr;
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="space-y-1.5 max-h-44 overflow-y-auto p-2 bg-slate-50 rounded-md border border-slate-200">
+                      {selectedShopIds.map((id) => {
+                        const shopObj = shops.find((s) => s._id === id);
+                        return (
+                          <div
+                            key={id}
+                            className="flex items-center justify-between text-xs bg-white px-2.5 py-1.5 rounded border border-slate-200/80 shadow-xs"
+                          >
+                            <span className="font-semibold text-slate-800 truncate mr-2">
+                              {shopObj?.shopName || 'Unknown Shop'}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => handleToggleShop(id)}
+                              className="text-slate-400 hover:text-red-600 p-0.5"
+                              title="Remove from queue"
+                            >
+                              <XMarkIcon className="w-3.5 h-3.5" />
+                            </button>
                           </div>
                         );
-                      })()}
-                      
-                      <div className="p-3 flex-1 overflow-y-auto space-y-2 bg-slate-50/30">
-                        {assignedShops.length === 0 ? (
-                          <div className="text-center text-gray-400 text-sm py-6 border-2 border-dashed border-gray-200 rounded-lg">
-                            Drop shops here
-                          </div>
-                        ) : (
-                          assignedShops.map(shop => (
-                            <ShopCard 
-                              key={shop._id} 
-                              shop={shop} 
-                              compact 
-                              onDragStart={(e) => handleDragStart(e, shop._id)}
-                              onDragEnd={handleDragEnd}
-                              onViewExpiredProducts={handleViewExpiredProducts}
-                            />
-                          ))
-                        )}
-                      </div>
+                      })}
                     </div>
-                  );
-                })}
-                </div>
-              )}
-            </div>
-          </div>
+                  )}
 
+                  {/* Primary Dispatch CTA */}
+                  <button
+                    type="button"
+                    onClick={handleConfirmSchedule}
+                    disabled={selectedShopIds.length === 0 || isSubmitting}
+                    className="w-full py-2.5 px-4 bg-red-600 hover:bg-red-700 disabled:bg-slate-300 disabled:cursor-not-allowed text-white text-xs font-semibold rounded-md shadow-xs transition-all flex items-center justify-center gap-1.5"
+                  >
+                    {isSubmitting ? (
+                      <span>Dispatching...</span>
+                    ) : (
+                      <>
+                        <CheckIcon className="w-4 h-4" />
+                        <span className="truncate">
+                          Confirm & Dispatch {selectedShopIds.length} Audit(s) to{' '}
+                          {activeAuditor?.name || 'Auditor'}
+                        </span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              {/* Already Scheduled on Selected Date Card */}
+              <div
+                className={`${
+                  mobileTab === 'scheduled' ? 'block' : 'hidden'
+                } lg:block bg-white rounded-lg border border-slate-200/80 shadow-xs p-4 space-y-3`}
+              >
+                <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+                  <div className="flex items-center gap-1.5">
+                    <ClockIcon className="w-4 h-4 text-slate-500 shrink-0" />
+                    <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-800">
+                      Scheduled for {dayShortLabels[selectedDayIndex]?.label}
+                    </h3>
+                  </div>
+                  <span className="text-xs font-medium text-slate-500">
+                    {existingAuditsForDay.length} audit(s)
+                  </span>
+                </div>
+
+                {existingAuditsForDay.length === 0 ? (
+                  <p className="text-xs text-slate-400 py-3 text-center italic font-normal">
+                    No audits currently scheduled for {activeAuditor?.name || 'this auditor'} on this day.
+                  </p>
+                ) : (
+                  <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
+                    {existingAuditsForDay.map((audit) => {
+                      const isPendingApproval = audit.status === 'pending_approval';
+                      const isCompleted = audit.status === 'completed';
+
+                      return (
+                        <div
+                          key={audit._id}
+                          className="flex items-center justify-between p-2.5 rounded-md bg-slate-50 border border-slate-200 text-xs"
+                        >
+                          <div className="min-w-0 flex-1 mr-2">
+                            <h5 className="font-semibold text-slate-800 truncate">
+                              {audit.shop?.shopName || 'Unknown Shop'}
+                            </h5>
+                            <div className="flex items-center gap-1.5 mt-0.5">
+                              <span
+                                className={`text-[9px] font-medium px-1.5 py-0.2 rounded border ${
+                                  isCompleted
+                                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                    : isPendingApproval
+                                    ? 'bg-purple-50 text-purple-700 border-purple-200'
+                                    : 'bg-amber-50 text-amber-700 border-amber-200'
+                                }`}
+                              >
+                                {isPendingApproval ? 'Pending Approval' : isCompleted ? 'Completed' : 'Scheduled'}
+                              </span>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-1 shrink-0">
+                            {isPendingApproval && (
+                              <button
+                                type="button"
+                                onClick={() => handleApproveAudit(audit._id)}
+                                className="p-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-xs transition-colors"
+                                title="Approve Scheduled Audit"
+                              >
+                                <FaCheck size={10} />
+                              </button>
+                            )}
+                            {!isCompleted && (
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveAudit(audit._id, audit.shop?.shopName)}
+                                className="p-1.5 bg-white hover:bg-rose-50 text-slate-400 hover:text-rose-600 rounded border border-slate-200 transition-colors"
+                                title="Remove Audit"
+                              >
+                                <TrashIcon className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+            </div>
+
+          </div>
+        )}
+
+      </div>
+
+      {/* ── Mobile Floating Action Bar (Sticky Dispatch Bar when items are selected) ── */}
+      {selectedShopIds.length > 0 && mobileTab === 'outlets' && (
+        <div className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 p-3 shadow-lg flex items-center justify-between gap-3 animate-in slide-in-from-bottom duration-200">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1.5">
+              <span className="w-2 h-2 rounded-full bg-red-600 animate-pulse"></span>
+              <span className="font-bold text-slate-800 text-xs">
+                {selectedShopIds.length} Outlet{selectedShopIds.length > 1 ? 's' : ''} Selected
+              </span>
+            </div>
+            <p className="text-[10px] text-slate-500 truncate mt-0.5">
+              for <strong className="text-slate-700">{activeAuditor?.name || 'Auditor'}</strong> ({dayShortLabels[selectedDayIndex]?.label})
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setMobileTab('dispatch')}
+              className="px-3.5 py-2 bg-red-600 hover:bg-red-700 text-white text-xs font-semibold rounded-md shadow-xs flex items-center gap-1 whitespace-nowrap"
+            >
+              <span>Dispatch Now</span>
+              <ArrowRightIcon className="w-3.5 h-3.5" />
+            </button>
+          </div>
         </div>
       )}
 
-      {/* Delete Confirmation Modal */}
+      {/* ── Delete Confirmation Modal ── */}
       {deleteModal.isOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-50 backdrop-blur-sm p-4">
-          <div className="bg-white rounded-2xl max-w-sm w-full shadow-2xl overflow-hidden p-6 text-center transform transition-all scale-100 opacity-100">
-            <div className="mx-auto flex items-center justify-center h-16 w-16 rounded-full bg-red-100 mb-4">
-              <FaStoreSlash className="h-8 w-8 text-red-600" />
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4 animate-in fade-in duration-150">
+          <div className="bg-white p-5 rounded-lg shadow-xl max-w-sm w-full border border-slate-200 text-center">
+            <div className="w-10 h-10 rounded-full bg-rose-50 text-rose-600 flex items-center justify-center mx-auto mb-3 border border-rose-100">
+              <TrashIcon className="w-5 h-5" />
             </div>
-            <h3 className="text-xl font-bold text-gray-900 mb-2">Remove Scheduled Audit</h3>
-            <p className="text-sm text-gray-500 mb-6">
-              Are you sure you want to remove the scheduled audit for <span className="font-semibold text-gray-800">{deleteModal.shopName}</span>? This action cannot be undone.
+            <h3 className="text-sm font-bold text-slate-900 mb-1">
+              Remove Scheduled Audit
+            </h3>
+            <p className="text-[11px] text-slate-500 mb-5 leading-relaxed font-normal">
+              Are you sure you want to remove the scheduled audit for{' '}
+              <strong className="text-slate-800">{deleteModal.shopName}</strong>?
             </p>
-            <div className="flex space-x-3">
-              <button 
+            <div className="flex gap-2">
+              <button
+                type="button"
+                className="flex-1 py-1.5 px-3 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 rounded-md text-xs font-medium transition-colors"
                 onClick={() => setDeleteModal({ isOpen: false, auditId: null, shopName: '' })}
-                className="flex-1 px-4 py-2 bg-white border border-gray-300 rounded-xl text-gray-700 font-medium hover:bg-gray-50 transition-colors"
               >
                 Cancel
               </button>
-              <button 
+              <button
+                type="button"
+                className="flex-1 py-1.5 px-3 bg-red-600 hover:bg-red-700 text-white rounded-md text-xs font-medium shadow-xs transition-colors"
                 onClick={confirmRemoveAudit}
-                className="flex-1 px-4 py-2 bg-red-600 rounded-xl text-white font-medium hover:bg-red-700 shadow-md shadow-red-500/30 transition-all hover:-translate-y-0.5"
               >
                 Remove
               </button>
@@ -541,29 +1146,44 @@ const ScheduleAudit = () => {
         </div>
       )}
 
-      {/* Expired Products Modal */}
+      {/* ── Expired Products Modal ── */}
       {expiredProductsModal.isOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-50 backdrop-blur-sm p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full shadow-2xl p-6 relative">
-            <h3 className="text-xl font-bold text-gray-900 mb-4 pr-6">Expired Products - {expiredProductsModal.shopName}</h3>
-            <div className="max-h-96 overflow-y-auto pr-2">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4 animate-in fade-in duration-150">
+          <div className="bg-white rounded-lg max-w-md w-full shadow-xl p-5 border border-slate-200 relative">
+            <div className="flex items-center justify-between pb-2 mb-3 border-b border-slate-100">
+              <div className="flex items-center gap-1.5 text-rose-600 font-semibold text-xs">
+                <FaStoreSlash />
+                <span>Expired Stock Alert — {expiredProductsModal.shopName}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setExpiredProductsModal({ isOpen: false, shopName: '', products: [] })}
+                className="text-slate-400 hover:text-slate-600"
+              >
+                <XMarkIcon className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="max-h-80 overflow-y-auto space-y-2 pr-1">
               {expiredProductsModal.products?.length > 0 ? (
-                <ul className="space-y-3">
-                  {expiredProductsModal.products.map((prod, idx) => (
-                    <li key={idx} className="bg-red-50 p-3 rounded-lg border border-red-100">
-                      <p className="font-semibold text-gray-800 text-sm">{prod.name}</p>
-                      <p className="text-red-600 text-xs mt-1">Details: {prod.details}</p>
-                    </li>
-                  ))}
-                </ul>
+                expiredProductsModal.products.map((prod, idx) => (
+                  <div key={idx} className="bg-rose-50/70 p-2.5 rounded-md border border-rose-100 text-xs">
+                    <p className="font-semibold text-slate-800">{prod.name}</p>
+                    <p className="text-rose-600 text-[11px] mt-0.5">Details: {prod.details}</p>
+                  </div>
+                ))
               ) : (
-                <p className="text-gray-500 text-sm">No expired products details available.</p>
+                <p className="text-slate-400 text-xs text-center py-4 font-normal">
+                  No expired products details available.
+                </p>
               )}
             </div>
-            <div className="mt-6 flex justify-end gap-3">
-              <button 
-                onClick={() => setExpiredProductsModal({ isOpen: false, shopName: '', products: [] })} 
-                className="px-4 py-2 text-sm font-medium text-gray-700 bg-gray-100 rounded-lg hover:bg-gray-200"
+
+            <div className="mt-4 pt-2 border-t border-slate-100 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setExpiredProductsModal({ isOpen: false, shopName: '', products: [] })}
+                className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 rounded-md hover:bg-slate-200 transition-colors"
               >
                 Close
               </button>
@@ -571,62 +1191,7 @@ const ScheduleAudit = () => {
           </div>
         </div>
       )}
-    </div>
-  );
-};
 
-// Reusable Shop Card Component
-const ShopCard = ({ shop, onDragStart, onDragEnd, compact = false, onViewExpiredProducts }) => {
-  const badgeColors = {
-    expired: 'bg-red-50 text-red-700 border-red-200',
-    warning: 'bg-orange-50 text-orange-700 border-orange-200',
-    good: 'bg-green-50 text-green-700 border-green-200',
-    none: 'bg-gray-50 text-gray-600 border-gray-200'
-  };
-
-  return (
-    <div 
-      draggable
-      onDragStart={onDragStart}
-      onDragEnd={onDragEnd}
-      className={`bg-white border rounded-lg cursor-grab active:cursor-grabbing shadow-sm hover:shadow transition-all group ${compact ? 'p-3' : 'p-4'}`}
-    >
-      <div className="flex justify-between items-start mb-2">
-        <h3 className={`font-semibold text-gray-900 group-hover:text-red-600 transition-colors ${compact ? 'text-sm' : 'text-base'}`}>
-          {shop.shopName}
-        </h3>
-        {shop.latestAudit && (
-          <div className={`flex items-center gap-1 font-bold text-xs ${shop.rating < 3 ? 'text-red-500' : 'text-green-600'}`}>
-            {shop.rating} <FaStar size={10} />
-          </div>
-        )}
-      </div>
-      
-      {!compact && (
-        <p className="flex items-center text-xs text-gray-500 mb-3 truncate" title={shop.address}>
-          <FaMapMarkerAlt className="mr-1 flex-shrink-0" /> {shop.address}
-        </p>
-      )}
-
-      {shop.hasExpiredProducts && (
-        <div 
-          onClick={() => onViewExpiredProducts && onViewExpiredProducts(shop)}
-          className="flex items-center text-[10px] text-purple-600 font-semibold mb-2 bg-purple-50 px-2 py-1 rounded w-fit border border-purple-200 cursor-pointer hover:bg-purple-100 transition-colors"
-        >
-          <FaStoreSlash className="mr-1" /> Expired Products Detected
-        </div>
-      )}
-
-      <div className="flex items-center justify-between mt-1">
-        <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${badgeColors[shop.badgeType]}`}>
-          {shop.badgeText}
-        </span>
-        {shop.expiryDate && !compact && (
-          <span className="text-[10px] text-gray-400 font-medium">
-            Exp: {dayjs(shop.expiryDate).format('DD MMM')}
-          </span>
-        )}
-      </div>
     </div>
   );
 };

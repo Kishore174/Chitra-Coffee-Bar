@@ -1,36 +1,126 @@
-import React from 'react';
-import { Link, useNavigate } from 'react-router-dom';
-import { MdArrowBack, MdFastfood, MdLabel, MdLiveTv, MdStore } from 'react-icons/md';
+import React from "react";
+import { Link, useNavigate } from "react-router-dom";
+import {
+  ArrowLeftIcon,
+  ArrowRightIcon,
+  TagIcon,
+  BuildingStorefrontIcon,
+  ArchiveBoxIcon,
+  SparklesIcon,
+  CakeIcon,
+} from "@heroicons/react/24/outline";
 
 const Setting = () => {
   const navigate = useNavigate();
 
   const settings = [
-    { name: 'Snacks', icon: <MdFastfood className="h-8 w-8 text-red-500" />, path: '/backeryproducts' },
-    { name: 'Brand Name', icon: <MdLabel className="h-8 w-8 text-red-500" />, path: '/brandname' },
-    { name: 'Live Snacks', icon: <MdFastfood className="h-8 w-8 text-red-500" />, path: '/livesnackname' },
-    { name: 'Branches', icon: <MdStore className="h-8 w-8 text-red-500" />, path: '/branches' },
+    {
+      name: "Snacks & Bakery Products",
+      tag: "SKU Catalog",
+      description: "Register and manage bakery SKUs mapped to franchise brands.",
+      icon: CakeIcon,
+      path: "/backeryproducts",
+    },
+    {
+      name: "Brand Name",
+      tag: "Brand Master",
+      description: "Configure approved product brands for store audits and stock checks.",
+      icon: TagIcon,
+      path: "/brandname",
+    },
+    {
+      name: "Live Snacks",
+      tag: "Kitchen Menu",
+      description: "Manage live counter snack items evaluated during outlet inspections.",
+      icon: SparklesIcon,
+      path: "/livesnackname",
+    },
+    {
+      name: "Branches",
+      tag: "Locations",
+      description: "Add and maintain regional work locations and office branches.",
+      icon: BuildingStorefrontIcon,
+      path: "/branches",
+    },
+    {
+      name: "Asset Management",
+      tag: "Equipment",
+      description: "Track brewing machinery, POS terminals, and franchise assets.",
+      icon: ArchiveBoxIcon,
+      path: "/assets",
+    },
   ];
 
   return (
-    <>
-      <button onClick={() => navigate(-1)} className="text-gray-700 p-6 flex space-x-1 hover:text-red-600 transition duration-200">
-        <MdArrowBack className="w-6 h-6 mt-1" />
-        <h1 className="text-xl font-semibold">Back</h1>
-      </button>
-      <div className="p-6 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
-        {settings.map((setting) => (
-          <Link
-            to={setting.path}
-            key={setting.name}
-            className="bg-white rounded-lg shadow-lg p-4 flex flex-col items-center justify-center transition-transform transform hover:scale-105 hover:shadow-xl"
+    <div className="min-h-screen poppins-regular text-slate-700 text-xs pb-10 font-sans">
+      <div className="max-w-7xl mx-auto space-y-4">
+        {/* ── 1. Top Operations Header ── */}
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 bg-white p-3.5 rounded-lg border border-slate-200/80 shadow-xs">
+          <div>
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <span className="h-2 w-2 rounded-full bg-red-600 animate-pulse"></span>
+              <span className="text-[10px] font-medium uppercase tracking-wider text-red-600">
+                SYSTEM CONFIGURATION & MASTER DATA
+              </span>
+              <span className="px-1.5 py-0.2 rounded bg-slate-100 text-[9px] font-medium text-slate-500 border border-slate-200">
+                {settings.length} Modules
+              </span>
+            </div>
+            <h1 className="text-lg sm:text-xl font-semibold text-slate-800 tracking-tight mt-0.5">
+              System Settings & Master Catalog
+            </h1>
+            <p className="text-[11px] text-slate-400 mt-0.5 font-normal">
+              Manage master data tables, product catalogs, brand registries, branches, and equipment assets.
+            </p>
+          </div>
+
+          <button
+            onClick={() => navigate(-1)}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium transition-colors shadow-xs self-start sm:self-auto"
           >
-            {setting.icon}
-            <span className="mt-2 text-gray-700 font-medium">{setting.name}</span>
-          </Link>
-        ))}
+            <ArrowLeftIcon className="w-3.5 h-3.5" />
+            <span>Back</span>
+          </button>
+        </div>
+
+        {/* ── 2. Settings Module Grid ── */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+          {settings.map((item) => {
+            const Icon = item.icon;
+            return (
+              <Link
+                to={item.path}
+                key={item.name}
+                className="bg-white rounded-lg border border-slate-200/80 shadow-xs hover:shadow-md hover:border-red-200 p-4 flex flex-col justify-between transition-all duration-150 group"
+              >
+                <div>
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="p-2.5 rounded-lg bg-red-50 text-red-600 border border-red-100 group-hover:bg-red-600 group-hover:text-white transition-colors">
+                      <Icon className="w-5 h-5" />
+                    </div>
+                    <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-500 text-[10px] font-medium border border-slate-200">
+                      {item.tag}
+                    </span>
+                  </div>
+
+                  <h2 className="text-sm font-semibold text-slate-800 group-hover:text-red-600 transition-colors mt-3">
+                    {item.name}
+                  </h2>
+                  <p className="text-[11px] text-slate-400 mt-1 leading-relaxed">
+                    {item.description}
+                  </p>
+                </div>
+
+                <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-[11px] font-semibold text-slate-500 group-hover:text-red-600 transition-colors">
+                  <span>Configure Module</span>
+                  <ArrowRightIcon className="w-3.5 h-3.5 transform group-hover:translate-x-0.5 transition-transform" />
+                </div>
+              </Link>
+            );
+          })}
+        </div>
       </div>
-    </>
+    </div>
   );
 };
 

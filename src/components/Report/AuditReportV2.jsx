@@ -463,16 +463,20 @@ const AuditReportV2 = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {auditData?.sections?.map((sec, idx) => {
+                  {[...(auditData?.sections || [])]
+                    .sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0))
+                    .map((sec, idx) => {
                     const obtained = Number(sec.obtainedScore) || 0;
                     const total = Number(sec.totalScore) || 0;
                     const perc = Number(sec.percentage) || 0;
                     const wt = Number(sec.weightage) || 0;
                     const weighted = Number(sec.weightedScore) || 0;
+                    const secNum = sec.order || idx + 1;
 
                     return (
                       <tr key={idx} className="hover:bg-slate-50 transition-colors">
                         <td className="py-3 px-4 text-sm font-semibold text-slate-700">
+                          <span className="text-red-600 font-bold mr-1.5">{secNum}.</span>
                           {sec.sectionName}
                           {sec.requiresAvailabilityCheck && sec.isAvailable === "no" && (
                             <span className="ml-2 text-[10px] font-bold px-2 py-0.5 rounded-full bg-red-100 text-red-600">N/A</span>
@@ -522,10 +526,13 @@ const AuditReportV2 = () => {
         )}
 
         {/* ── Dynamic V2 Sections ── */}
-        {auditData?.sections?.map((sec, idx) => {
+        {[...(auditData?.sections || [])]
+          .sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0))
+          .map((sec, idx) => {
+          const secNum = sec.order || idx + 1;
           if (sec.isRepeatable && sec.rows && sec.rows.length > 0) {
             return (
-              <SectionCard key={idx} title={`${sec.sectionName} (Repeatable - ${sec.rows.length} Items)`} defaultOpen={true}>
+              <SectionCard key={idx} title={`${secNum}. ${sec.sectionName} (Repeatable - ${sec.rows.length} Items)`} defaultOpen={true}>
                 <div className="flex flex-col gap-4 p-4">
                   {sec.rows.map((row, rIdx) => {
                     const rowScalarFields = (row.fields || []).filter(f => !['single_image', 'multi_image'].includes(f.type) || f.isAvailable === 'no');
@@ -578,7 +585,7 @@ const AuditReportV2 = () => {
           const perc = total > 0 ? (obtained / total) * 100 : 0;
 
           return (
-            <SectionCard key={idx} title={`${sec.sectionName} ${sec.requiresAvailabilityCheck && sec.isAvailable === "no" ? '(Not Available)' : `(${perc.toFixed(0)}%)`}`} defaultOpen={true}>
+            <SectionCard key={idx} title={`${secNum}. ${sec.sectionName} ${sec.requiresAvailabilityCheck && sec.isAvailable === "no" ? '(Not Available)' : `(${perc.toFixed(0)}%)`}`} defaultOpen={true}>
               {sec.requiresAvailabilityCheck && sec.isAvailable === "no" ? (
                 <div className="px-5 py-4 text-sm text-red-600 font-bold bg-white">
                   This section was marked as Not Available.
