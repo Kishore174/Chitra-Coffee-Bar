@@ -4,11 +4,16 @@ import { axiosintance } from "../../API/Api";
 import { toast } from "react-hot-toast";
 import { FaPlus, FaSearch, FaCommentDots, FaEye, FaEdit, FaTrashAlt, FaPaperclip, FaTimes } from 'react-icons/fa';
 import Loader from "../Loader"; // Assuming Loader is at src/components/Loader
+import { useAuth } from "../../context/AuthProvider";
 
 const ITEMS_PER_PAGE = 5;
 
 const MyComplaints = () => {
   const navigate = useNavigate();
+  const { user } = useAuth();
+  const hasManageAccess =
+    user?.role === "super-admin" ||
+    (Array.isArray(user?.permissions) && user.permissions.includes("/complaint-management"));
   const [complaints, setComplaints] = useState([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
@@ -211,24 +216,35 @@ const MyComplaints = () => {
                         </div>
                       </td>
                       <td className="px-6 py-5">
-                        <select
-                          value={item.status || "Pending"}
-                          onChange={(e) => handleStatusChange(item._id, e.target.value)}
-                          className={`px-3 py-1 pr-8 rounded-full text-xs poppins-semibold outline-none cursor-pointer border ${item.status === 'Completed' ? 'bg-green-100 text-green-800 border-green-200' :
-                              item.status === 'Resolved' ? 'bg-green-100 text-green-800 border-green-200' :
-                                item.status === 'In Progress' ? 'bg-blue-100 text-blue-800 border-blue-200' :
-                                  item.status === 'On Hold' ? 'bg-orange-100 text-orange-800 border-orange-200' :
-                                    item.status === 'Closed' ? 'bg-gray-100 text-gray-800 border-gray-200' :
-                                      'bg-yellow-100 text-yellow-800 border-yellow-200'
-                            }`}
-                        >
-                          <option value="Pending">Pending</option>
-                          <option value="In Progress">In Progress</option>
-                          <option value="On Hold">On Hold</option>
-                          <option value="Resolved">Resolved</option>
-                          <option value="Closed">Closed</option>
-                          <option value="Completed">Completed</option>
-                        </select>
+                        {hasManageAccess || String(item.responsibility?._id || item.responsibility || "") === String(user?._id || "") ? (
+                          <select
+                            value={item.status || "Pending"}
+                            onChange={(e) => handleStatusChange(item._id, e.target.value)}
+                            className={`px-3 py-1 pr-8 rounded-full text-xs poppins-semibold outline-none cursor-pointer border ${item.status === 'Completed' ? 'bg-green-100 text-green-800 border-green-200' :
+                                item.status === 'Resolved' ? 'bg-green-100 text-green-800 border-green-200' :
+                                  item.status === 'In Progress' ? 'bg-blue-100 text-blue-800 border-blue-200' :
+                                    item.status === 'On Hold' ? 'bg-orange-100 text-orange-800 border-orange-200' :
+                                      item.status === 'Closed' ? 'bg-gray-100 text-gray-800 border-gray-200' :
+                                        'bg-yellow-100 text-yellow-800 border-yellow-200'
+                              }`}
+                          >
+                            <option value="Pending">Pending</option>
+                            <option value="In Progress">In Progress</option>
+                            <option value="On Hold">On Hold</option>
+                            <option value="Resolved">Resolved</option>
+                            <option value="Closed">Closed</option>
+                            <option value="Completed">Completed</option>
+                          </select>
+                        ) : (
+                          <span className={`px-3 py-1 rounded-full text-xs poppins-semibold border inline-block ${item.status === 'Completed' || item.status === 'Resolved' ? 'bg-green-100 text-green-800 border-green-200' :
+                              item.status === 'In Progress' ? 'bg-blue-100 text-blue-800 border-blue-200' :
+                                item.status === 'On Hold' ? 'bg-orange-100 text-orange-800 border-orange-200' :
+                                  item.status === 'Closed' ? 'bg-gray-100 text-gray-800 border-gray-200' :
+                                    'bg-yellow-100 text-yellow-800 border-yellow-200'
+                            }`}>
+                            {item.status || "Pending"}
+                          </span>
+                        )}
                       </td>
                       <td className="px-6 py-5">
                         <div className="text-sm text-gray-600 poppins-regular truncate max-w-[150px]" title={item.caPa}>
@@ -245,12 +261,16 @@ const MyComplaints = () => {
                           <button onClick={() => setViewComplaint(item)} className="text-blue-600 hover:text-blue-800 transition-colors" title="View">
                             <FaEye size={16} />
                           </button>
-                          <button onClick={() => navigate(`/edit-complaint/${item._id}`)} className="text-green-500 hover:text-green-700 transition-colors" title="Edit">
-                            <FaEdit size={16} />
-                          </button>
-                          <button onClick={() => handleDelete(item._id)} className="text-[#da251d] hover:text-red-800 transition-colors" title="Delete">
-                            <FaTrashAlt size={16} />
-                          </button>
+                          {(hasManageAccess || (String(item.registeredBy?._id || item.registeredBy || "") === String(user?._id || "") && item.status === "Pending")) && (
+                            <button onClick={() => navigate(`/edit-complaint/${item._id}`)} className="text-green-500 hover:text-green-700 transition-colors" title="Edit">
+                              <FaEdit size={16} />
+                            </button>
+                          )}
+                          {(hasManageAccess || (String(item.registeredBy?._id || item.registeredBy || "") === String(user?._id || "") && item.status === "Pending")) && (
+                            <button onClick={() => handleDelete(item._id)} className="text-[#da251d] hover:text-red-800 transition-colors" title="Delete">
+                              <FaTrashAlt size={16} />
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>

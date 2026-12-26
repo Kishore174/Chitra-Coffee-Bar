@@ -33,6 +33,8 @@ const Attendance = () => {
   const [fetchingHistory, setFetchingHistory] = useState(false);
   const [previewImage, setPreviewImage] = useState(null);
   const [liveHours, setLiveHours] = useState("");
+  const [locationStatus, setLocationStatus] = useState("idle"); // 'idle' | 'acquiring' | 'ready' | 'error'
+  const [locationError, setLocationError] = useState("");
 
   const fetchTodayStatus = useCallback(async () => {
     try {
@@ -92,23 +94,62 @@ const Attendance = () => {
     }
   }, [todayStatus]);
 
-  const getCurrentLocation = () => {
-    if (navigator.geolocation) {
-      navigator.geolocation.getCurrentPosition(
-        (position) => {
-          setLocation({
-            latitude: position.coords.latitude,
-            longitude: position.coords.longitude,
-            address: "",
-          });
-        },
-        (error) => {
-          console.error("Location error:", error);
-          toast.error("Please enable location access");
-        }
-      );
+  const getCurrentLocation = useCallback((showSuccessToast = false) => {
+    if (!navigator.geolocation) {
+      setLocationStatus("error");
+      setLocationError("Geolocation is not supported on this device/browser.");
+      toast.error("Geolocation is not supported on this device");
+      return;
     }
-  };
+
+    setLocationStatus("acquiring");
+    setLocationError("");
+
+    const onSuccess = (position) => {
+      setLocation({
+        latitude: position.coords.latitude,
+        longitude: position.coords.longitude,
+        address: "",
+      });
+      setLocationStatus("ready");
+      setLocationError("");
+      if (showSuccessToast) {
+        toast.success("GPS Location acquired");
+      }
+    };
+
+    const onFinalError = (error) => {
+      console.error("Location error:", error);
+      setLocationStatus("error");
+      let msg = "Please enable GPS / Location access in device settings.";
+      if (error.code === 1) {
+        msg = "Location permission denied. Allow location access in browser/app settings.";
+      } else if (error.code === 2) {
+        msg = "Device GPS/GPRS signal unavailable. Turn on Location/GPRS.";
+      } else if (error.code === 3) {
+        msg = "Location request timed out. Tap Refresh GPS to retry.";
+      }
+      setLocationError(msg);
+      toast.error(msg);
+    };
+
+    navigator.geolocation.getCurrentPosition(
+      onSuccess,
+      (error) => {
+        // Fallback to network/low-accuracy location if high-accuracy GPS times out or is unavailable
+        if (error.code === 2 || error.code === 3) {
+          navigator.geolocation.getCurrentPosition(
+            onSuccess,
+            onFinalError,
+            { enableHighAccuracy: false, timeout: 15000, maximumAge: 60000 }
+          );
+        } else {
+          onFinalError(error);
+        }
+      },
+      { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
+    );
+  }, []);
 
   const handleStartAction = (type) => {
     setActionType(type);
@@ -208,6 +249,38 @@ const Attendance = () => {
       {/* ===== CHECK-IN / CHECK-OUT ACTION AREA ===== */}
       {!actionType && (
         <div className="bg-white shadow-lg rounded-lg overflow-hidden mb-6">
+          {/* Device GPS / GPRS Status Bar */}
+          <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2">
+              <FaMapMarkerAlt
+                className={
+                  locationStatus === "ready"
+                    ? "text-emerald-600"
+                    : locationStatus === "error"
+                    ? "text-red-600"
+                    : "text-amber-500"
+                }
+              />
+              {locationStatus === "ready" ? (
+                <span className="text-emerald-700 font-medium">
+                  GPS Active ({location.latitude.toFixed(4)}, {location.longitude.toFixed(4)})
+                </span>
+              ) : locationStatus === "acquiring" ? (
+                <span className="text-amber-600 font-medium">Acquiring device GPS/GPRS location...</span>
+              ) : locationStatus === "error" ? (
+                <span className="text-red-600 font-medium">{locationError || "Location disabled"}</span>
+              ) : (
+                <span className="text-slate-500">Tap Enable GPS to lock location</span>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => getCurrentLocation(true)}
+              className="px-2.5 py-1 rounded bg-white border border-slate-200 hover:border-red-400 text-slate-700 hover:text-red-600 font-semibold text-[11px] transition"
+            >
+              {locationStatus === "ready" ? "Refresh GPS" : "Enable / Retry GPS"}
+            </button>
+          </div>
           {/* Not Checked In */}
           {isNotCheckedIn && (
             <div className="p-6 text-center">

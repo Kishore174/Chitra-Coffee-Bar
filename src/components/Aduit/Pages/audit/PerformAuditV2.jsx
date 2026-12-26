@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState, useCallback } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import toast from "react-hot-toast";
 import { MdArrowBack } from "react-icons/md";
@@ -8,6 +8,24 @@ import { getAuditV2, submitAuditV2 } from "../../../../API/auditV2";
 import { getAudit } from "../../../../API/audits";
 import Loader from "../../../Loader";
 import { axiosintance } from "../../../../API/Api";
+
+const fileToDataUrl = (file) =>
+  new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve({ name: file.name, type: file.type, dataUrl: reader.result });
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+
+const dataUrlToFile = (dataUrl, filename, mimeType) => {
+  const arr = dataUrl.split(",");
+  const mime = mimeType || (arr[0].match(/:(.*?);/)?.[1] || "image/jpeg");
+  const bstr = atob(arr[1]);
+  let n = bstr.length;
+  const u8arr = new Uint8Array(n);
+  while (n--) u8arr[n] = bstr.charCodeAt(n);
+  return new File([u8arr], filename || "photo.jpg", { type: mime });
+};
 
 /* field types that actually contribute an obtained score */
 const SCORED_TYPES = ["dropdown", "boolean", "rating", "number"];
@@ -80,6 +98,62 @@ const PerformAuditV2 = () => {
   const [sections, setSections] = useState([]);
   const [submitting, setSubmitting] = useState(false);
   const [progress, setProgress] = useState(0);
+  const [isOnline, setIsOnline] = useState(typeof navigator !== "undefined" ? navigator.onLine : true);
+  const [hasPendingSync, setHasPendingSync] = useState(false);
+
+  const draftKey = `audit_v2_draft_${auditId}`;
+  const pendingKey = `audit_v2_pending_${auditId}`;
+
+  const syncPendingAudit = useCallback(async () => {
+    const raw = localStorage.getItem(pendingKey);
+    if (!raw || !navigator.onLine) return;
+    try {
+      const queued = JSON.parse(raw);
+      setSubmitting(true);
+      setProgress(0);
+      const reconstructedFiles = (queued.files || []).map((item) => ({
+        key: item.key,
+        file: dataUrlToFile(item.dataUrl, item.name, item.type),
+      }));
+      await submitAuditV2(
+        auditId,
+        queued.payload,
+        reconstructedFiles,
+        setProgress
+      );
+      localStorage.removeItem(pendingKey);
+      localStorage.removeItem(draftKey);
+      setHasPendingSync(false);
+      toast.success("Offline audit synced & uploaded 100%!");
+      navigate(`/report-v2/${auditId}`);
+    } catch (err) {
+      console.error("Pending audit sync failed:", err);
+      if (err?.response) {
+        toast.error(err.response?.data?.message || "Sync failed");
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  }, [auditId, draftKey, pendingKey, navigate]);
+
+  useEffect(() => {
+    setHasPendingSync(Boolean(localStorage.getItem(pendingKey)));
+    const handleOnline = () => {
+      setIsOnline(true);
+      toast.success("Back online — syncing pending audit if any...");
+      syncPendingAudit();
+    };
+    const handleOffline = () => {
+      setIsOnline(false);
+      toast("Offline mode: changes are auto-saved locally", { icon: "📶" });
+    };
+    window.addEventListener("online", handleOnline);
+    window.addEventListener("offline", handleOffline);
+    return () => {
+      window.removeEventListener("online", handleOnline);
+      window.removeEventListener("offline", handleOffline);
+    };
+  }, [pendingKey, syncPendingAudit]);
 
   useEffect(() => {
     (async () => {
@@ -89,6 +163,22 @@ const PerformAuditV2 = () => {
           getAuditV2(auditId),
         ]);
         setShop(auditRes.data?.shop || null);
+
+        const savedDraftRaw = localStorage.getItem(draftKey);
+        if (savedDraftRaw) {
+          try {
+            const parsedDraft = JSON.parse(savedDraftRaw);
+            if (Array.isArray(parsedDraft.sections) && parsedDraft.sections.length > 0) {
+              setSections(initSections(parsedDraft.sections, false));
+              setConfigName(parsedDraft.configName || "");
+              toast("Restored unsaved local draft", { icon: "💾" });
+              setLoading(false);
+              return;
+            }
+          } catch (_) {
+            // ignore corrupted draft
+          }
+        }
 
         if (v2Res.data && v2Res.data.sections?.length) {
           // resume an in-progress / completed audit
@@ -101,6 +191,20 @@ const PerformAuditV2 = () => {
           setConfigName(cfgRes.data.name || "");
         }
       } catch (err) {
+        const savedDraftRaw = localStorage.getItem(draftKey);
+        if (savedDraftRaw) {
+          try {
+            const parsedDraft = JSON.parse(savedDraftRaw);
+            if (Array.isArray(parsedDraft.sections)) {
+              setSections(initSections(parsedDraft.sections, false));
+              setConfigName(parsedDraft.configName || "");
+              setLoading(false);
+              return;
+            }
+          } catch (draftErr) {
+            console.warn("Draft parse skipped:", draftErr);
+          }
+        }
         toast.error(
           err?.response?.data?.message || "No active audit config found"
         );
@@ -108,7 +212,22 @@ const PerformAuditV2 = () => {
         setLoading(false);
       }
     })();
-  }, [auditId]);
+  }, [auditId, draftKey]);
+
+  // Auto-save draft whenever sections change
+  useEffect(() => {
+    if (!loading && sections.length > 0) {
+      try {
+        const serializable = sections.map((sec) => ({
+          ...sec,
+          fields: (sec.fields || []).map(({ _files, ...rest }) => rest),
+        }));
+        localStorage.setItem(draftKey, JSON.stringify({ sections: serializable, configName }));
+      } catch (_) {
+        // ignore storage quota errors
+      }
+    }
+  }, [sections, configName, loading, draftKey]);
 
   /* ----------------------------- mutations ------------------------------ */
   const patchField = (si, fi, patch) =>
@@ -228,34 +347,71 @@ const PerformAuditV2 = () => {
 
     setSubmitting(true);
     setProgress(0);
-    try {
-      // strip File objects out of the JSON payload; collect them separately
-      const files = [];
-      const payloadSections = sections.map((sec, si) => ({
-        order: Number(sec.order) || (si + 1),
-        sectionName: sec.sectionName,
-        sectionKey: sec.sectionKey,
-        weightage: sec.weightage,
-        isAvailable: sec.isAvailable,
-        requiresAvailabilityCheck: sec.requiresAvailabilityCheck,
-        fields: sec.fields.map((f) => {
-          (f._files || []).forEach((file) => files.push({ key: f.key, file }));
-          const rest = { ...f };
-          delete rest._files;
-          return rest;
-        }),
-      }));
+    const files = [];
+    const payloadSections = sections.map((sec, si) => ({
+      order: Number(sec.order) || (si + 1),
+      sectionName: sec.sectionName,
+      sectionKey: sec.sectionKey,
+      weightage: sec.weightage,
+      isAvailable: sec.isAvailable,
+      requiresAvailabilityCheck: sec.requiresAvailabilityCheck,
+      fields: sec.fields.map((f) => {
+        (f._files || []).forEach((file) =>
+          files.push({ key: `${sec.sectionKey}_0_${f.key}`, file })
+        );
+        const rest = { ...f };
+        delete rest._files;
+        return rest;
+      }),
+    }));
 
+    const saveOfflineQueue = async () => {
+      try {
+        const serializedFiles = await Promise.all(
+          files.map(async ({ key, file }) => {
+            const encoded = await fileToDataUrl(file);
+            return { key, ...encoded };
+          })
+        );
+        localStorage.setItem(
+          pendingKey,
+          JSON.stringify({
+            payload: { sections: payloadSections, configName },
+            files: serializedFiles,
+            savedAt: new Date().toISOString(),
+          })
+        );
+        setHasPendingSync(true);
+        toast.success("Offline: Audit queued locally. Will upload 100% automatically when online.");
+      } catch (storageErr) {
+        toast.error("Failed to cache audit offline (storage limit exceeded)");
+      }
+    };
+
+    if (!navigator.onLine) {
+      await saveOfflineQueue();
+      setSubmitting(false);
+      return;
+    }
+
+    try {
       await submitAuditV2(
         auditId,
         { sections: payloadSections, configName },
         files,
         setProgress
       );
-      toast.success("Audit saved");
+      localStorage.removeItem(pendingKey);
+      localStorage.removeItem(draftKey);
+      setHasPendingSync(false);
+      toast.success("Audit uploaded 100% & saved");
       navigate(`/report-v2/${auditId}`);
     } catch (err) {
-      toast.error(err?.response?.data?.message || "Save failed");
+      if (!err?.response || err?.code === "ERR_NETWORK") {
+        await saveOfflineQueue();
+      } else {
+        toast.error(err?.response?.data?.message || "Save failed");
+      }
     } finally {
       setSubmitting(false);
     }
@@ -303,6 +459,36 @@ const PerformAuditV2 = () => {
           <p className="text-xs text-gray-500">Template: {configName}</p>
         )}
       </div>
+
+      {/* Network & Sync Status Banner */}
+      {(!isOnline || hasPendingSync || submitting) && (
+        <div
+          className={`mb-4 p-3 rounded-lg border text-xs flex flex-wrap items-center justify-between gap-2 ${
+            !isOnline
+              ? "bg-amber-50 border-amber-200 text-amber-800"
+              : submitting
+              ? "bg-blue-50 border-blue-200 text-blue-800"
+              : "bg-emerald-50 border-emerald-200 text-emerald-800"
+          }`}
+        >
+          <div>
+            {!isOnline
+              ? "Offline Mode — Your audit answers are auto-saved locally and will upload when back online."
+              : submitting
+              ? `Uploading audit report & photos... ${progress}%`
+              : "Pending offline audit ready to sync."}
+          </div>
+          {isOnline && hasPendingSync && !submitting && (
+            <button
+              type="button"
+              onClick={syncPendingAudit}
+              className="px-3 py-1 rounded bg-emerald-600 text-white font-semibold hover:bg-emerald-700"
+            >
+              Sync & Upload Now
+            </button>
+          )}
+        </div>
+      )}
 
       {/* sections */}
       {sections.map((sec, si) => (

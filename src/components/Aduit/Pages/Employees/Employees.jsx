@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { FaPlus, FaEye, FaEdit, FaTrashAlt, FaUsers, FaSearch, FaKey } from 'react-icons/fa';
+import { FaPlus, FaEye, FaEdit, FaTrashAlt, FaUsers, FaSearch, FaKey, FaUserTimes, FaUserCheck } from 'react-icons/fa';
 import { Link, useNavigate } from 'react-router-dom';
-import { deleteEmployee, getAllEmployees, resetEmployeePassword } from '../../../../API/employee';
+import { deleteEmployee, getAllEmployees, resetEmployeePassword, markEmployeeExit } from '../../../../API/employee';
 import toast from 'react-hot-toast';
 import Loader from '../../../Loader';
 
@@ -15,6 +15,11 @@ const Employees = () => {
   const [isResetModalOpen, setResetModalOpen] = useState(false);
   const [employeeToReset, setEmployeeToReset] = useState(null);
   const [newPassword, setNewPassword] = useState('');
+  const [statusFilter, setStatusFilter] = useState('all'); // 'all' | 'active' | 'exited'
+  const [isExitModalOpen, setExitModalOpen] = useState(false);
+  const [employeeToExit, setEmployeeToExit] = useState(null);
+  const [exitDate, setExitDate] = useState(new Date().toISOString().split('T')[0]);
+  const [exitReason, setExitReason] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
   const [searchTerm, setSearchTerm] = useState('');
   const navigate = useNavigate();
@@ -65,24 +70,73 @@ const Employees = () => {
       .catch((err) => toast.error(`Error: ${err.message}`));
   };
 
+  const handleExitClick = (employee) => {
+    setEmployeeToExit(employee);
+    setExitDate(new Date().toISOString().split('T')[0]);
+    setExitReason('');
+    setExitModalOpen(true);
+  };
+
+  const submitMarkExit = () => {
+    if (!employeeToExit) return;
+    markEmployeeExit(employeeToExit._id, {
+      status: 'exited',
+      exitDate,
+      exitReason,
+    })
+      .then(() => {
+        toast.success(`${employeeToExit.name} marked as exited.`);
+        setEmployees((prev) =>
+          prev.map((e) =>
+            e._id === employeeToExit._id
+              ? { ...e, status: 'exited', exitDate, exitReason }
+              : e
+          )
+        );
+        setExitModalOpen(false);
+        setEmployeeToExit(null);
+      })
+      .catch((err) => toast.error(err.response?.data?.message || `Error: ${err.message}`));
+  };
+
+  const handleReactivate = (employee) => {
+    markEmployeeExit(employee._id, { status: 'active' })
+      .then(() => {
+        toast.success(`${employee.name} reactivated.`);
+        setEmployees((prev) =>
+          prev.map((e) =>
+            e._id === employee._id
+              ? { ...e, status: 'active', exitDate: '', exitReason: '' }
+              : e
+          )
+        );
+      })
+      .catch((err) => toast.error(err.response?.data?.message || `Error: ${err.message}`));
+  };
+
   useEffect(() => {
     getAllEmployees().then((res) => setEmployees(res.data)).finally(() => {
       setLoading(false);  
     });
   }, []);
 
-  const filteredEmployees = employees.filter(emp => 
-    emp.name?.toLowerCase().includes(searchTerm.toLowerCase()) || 
-    emp.email?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    emp.phone?.includes(searchTerm)
-  );
+  const filteredEmployees = employees.filter(emp => {
+    const matchesSearch =
+      emp.name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      emp.email?.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      emp.phone?.includes(searchTerm);
+    if (!matchesSearch) return false;
+    const empStatus = emp.status || 'active';
+    if (statusFilter !== 'all' && empStatus !== statusFilter) return false;
+    return true;
+  });
 
   const totalPages = Math.ceil(filteredEmployees.length / ITEMS_PER_PAGE);
   const currentEmployees = filteredEmployees.slice((currentPage - 1) * ITEMS_PER_PAGE, currentPage * ITEMS_PER_PAGE);
   const handlePageChange = (page) => setCurrentPage(page);
 
   return (
-    <div className="p-4 md:p-8 min-h-screen bg-white">
+    <div className="min-h-screen">
       {/* Header Area */}
       <div className="flex flex-col md:flex-row items-start md:items-center justify-between mb-8">
         <div className="flex items-center space-x-4">
@@ -96,6 +150,28 @@ const Employees = () => {
         </div>
 
         <div className="flex flex-col md:flex-row items-center space-y-4 md:space-y-0 md:space-x-4 mt-6 md:mt-0 w-full md:w-auto">
+          <div className="flex items-center bg-gray-100 p-1 rounded-lg border border-gray-200 text-xs">
+            {[
+              { id: 'all', label: 'All' },
+              { id: 'active', label: 'Active' },
+              { id: 'exited', label: 'Exited' },
+            ].map((tab) => (
+              <button
+                key={tab.id}
+                onClick={() => {
+                  setStatusFilter(tab.id);
+                  setCurrentPage(1);
+                }}
+                className={`px-3 py-1.5 rounded-md font-medium transition-colors ${
+                  statusFilter === tab.id
+                    ? 'bg-[#da251d] text-white'
+                    : 'text-gray-600 hover:text-gray-900'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
           <div className="relative w-full md:w-64">
             <FaSearch className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400" />
             <input 
@@ -142,7 +218,14 @@ const Employees = () => {
                         {(currentPage - 1) * ITEMS_PER_PAGE + index + 1}
                       </td>
                       <td className="px-6 py-5">
-                        <div className="text-sm poppins-semibold text-gray-800">{employee.name}</div>
+                        <div className="flex items-center gap-2">
+                          <span className="text-sm poppins-semibold text-gray-800">{employee.name}</span>
+                          {employee.status === 'exited' && (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-rose-100 text-rose-700 border border-rose-200">
+                              Exited{employee.exitDate ? ` (${employee.exitDate})` : ''}
+                            </span>
+                          )}
+                        </div>
                         <div className="text-xs text-gray-400 poppins-regular mt-1 capitalize">{employee.role || 'Staff'}</div>
                       </td>
                       <td className="px-6 py-5">
@@ -186,6 +269,15 @@ const Employees = () => {
                           <button onClick={() => handleResetClick(employee)} className="text-yellow-500 hover:text-yellow-700 transition-colors" title="Reset Password">
                             <FaKey size={16} />
                           </button>
+                          {employee.status === 'exited' ? (
+                            <button onClick={() => handleReactivate(employee)} className="text-emerald-600 hover:text-emerald-800 transition-colors" title="Reactivate Employee">
+                              <FaUserCheck size={16} />
+                            </button>
+                          ) : (
+                            <button onClick={() => handleExitClick(employee)} className="text-orange-600 hover:text-orange-800 transition-colors" title="Mark Exit">
+                              <FaUserTimes size={16} />
+                            </button>
+                          )}
                           <button onClick={() => handleDeleteClick(employee)} className="text-[#da251d] hover:text-red-800 transition-colors" title="Delete">
                             <FaTrashAlt size={16} />
                           </button>
@@ -259,6 +351,15 @@ const Employees = () => {
                     <button className="text-yellow-500" onClick={() => handleResetClick(employee)}>
                       <FaKey size={18} />
                     </button>
+                    {employee.status === 'exited' ? (
+                      <button className="text-emerald-600" onClick={() => handleReactivate(employee)} title="Reactivate">
+                        <FaUserCheck size={18} />
+                      </button>
+                    ) : (
+                      <button className="text-orange-600" onClick={() => handleExitClick(employee)} title="Mark Exit">
+                        <FaUserTimes size={18} />
+                      </button>
+                    )}
                     <button className="text-[#da251d]" onClick={() => handleDeleteClick(employee)}>
                       <FaTrashAlt size={18} />
                     </button>
@@ -350,6 +451,56 @@ const Employees = () => {
                     onClick={submitResetPassword}
                   >
                     Reset
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Mark Exit Modal */}
+          {isExitModalOpen && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-gray-900/50 p-4">
+              <div className="bg-white p-6 rounded-xl shadow-xl max-w-sm w-full">
+                <h2 className="text-lg poppins-semibold text-gray-800 mb-1">Mark Employee Exit</h2>
+                <p className="text-xs text-gray-500 mb-4 poppins-regular">
+                  Mark <strong>{employeeToExit?.name}</strong> as exited. They will no longer be able to sign in.
+                </p>
+                <div className="space-y-3 mb-6">
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-600 mb-1">Exit Date</label>
+                    <input
+                      type="date"
+                      className="w-full px-3 py-2 border border-gray-200 rounded-lg focus:outline-none focus:border-[#da251d] text-sm"
+                      value={exitDate}
+                      onChange={(e) => setExitDate(e.target.value)}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-600 mb-1">Exit Reason (Optional)</label>
+                    <textarea
+                      rows="2"
+                      placeholder="Resignation, end of contract, etc."
+                      className="w-full px-3 py-2 border border-gray-200 rounded-lg focus:outline-none focus:border-[#da251d] text-sm"
+                      value={exitReason}
+                      onChange={(e) => setExitReason(e.target.value)}
+                    />
+                  </div>
+                </div>
+                <div className="flex justify-end space-x-3">
+                  <button
+                    className="px-4 py-2 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 poppins-medium transition-colors text-sm"
+                    onClick={() => {
+                      setExitModalOpen(false);
+                      setEmployeeToExit(null);
+                    }}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    className="px-4 py-2 bg-[#da251d] text-white rounded-lg hover:bg-red-700 shadow-sm poppins-medium transition-colors text-sm"
+                    onClick={submitMarkExit}
+                  >
+                    Confirm Exit
                   </button>
                 </div>
               </div>

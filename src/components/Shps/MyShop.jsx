@@ -62,10 +62,15 @@ const MyShop = () => {
     return count;
   }, [searchTerm, propertyFilter, districtFilter, franchiseFilter]);
 
+  const hasFullShopAccess =
+    user?.role === "super-admin" ||
+    user?.role === "admin" ||
+    (Array.isArray(user?.permissions) && user.permissions.includes("/myshop"));
+
   // Fetch paginated shops
   const fetchShops = useCallback((pageToFetch = currentPage) => {
     setLoading(true);
-    const getApi = user?.role === "super-admin" ? getAllShops : getShopByAuditor;
+    const getApi = hasFullShopAccess ? getAllShops : getShopByAuditor;
     getApi({ page: pageToFetch, limit: itemsPerPage, search: searchTerm })
       .then((res) => {
         if (res.data?.pagination) {
@@ -89,11 +94,11 @@ const MyShop = () => {
         setLoading(false);
         setIsRefreshing(false);
       });
-  }, [user, currentPage, itemsPerPage, searchTerm]);
+  }, [hasFullShopAccess, currentPage, itemsPerPage, searchTerm]);
 
   // Fetch all shops for global metrics & CSV export
   const fetchGlobalSummary = useCallback(() => {
-    const getApi = user?.role === "super-admin" ? getAllShops : getShopByAuditor;
+    const getApi = hasFullShopAccess ? getAllShops : getShopByAuditor;
     getApi()
       .then((res) => {
         const list = Array.isArray(res.data) ? res.data : res.data?.shops || [];
@@ -102,7 +107,7 @@ const MyShop = () => {
       .catch((err) => {
         console.warn("Global summary fallback:", err.message);
       });
-  }, [user]);
+  }, [hasFullShopAccess]);
 
   useEffect(() => {
     fetchShops(currentPage);

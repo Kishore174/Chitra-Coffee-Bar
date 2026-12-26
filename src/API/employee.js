@@ -93,3 +93,8 @@ export const resetEmployeePassword = async (id, newPassword) => {
   const response = await axiosintance.put(`/auditor/${id}/reset-password`, { newPassword });
   return response.data;
 };
+
+export const markEmployeeExit = async (id, data) => {
+  const response = await axiosintance.patch(`/auditor/${id}/mark-exit`, data);
+  return response.data;
+};

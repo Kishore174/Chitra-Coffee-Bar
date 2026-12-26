@@ -14,6 +14,9 @@ const AddComplaint = () => {
   const isEdit = Boolean(id);
   const navigate = useNavigate();
   const { user } = useAuth();
+  const hasManageAccess =
+    user?.role === "super-admin" ||
+    (Array.isArray(user?.permissions) && user.permissions.includes("/complaint-management"));
   const [formData, setFormData] = useState({
     outlet: "",
     brand: "",
@@ -81,6 +84,12 @@ const AddComplaint = () => {
     }
   }, [id, isEdit]);
 
+  useEffect(() => {
+    if (!isEdit && user?._id) {
+      setFormData((prev) => ({ ...prev, registeredBy: user._id }));
+    }
+  }, [isEdit, user]);
+
   const handleChange = (e) => {
     setFormData({ ...formData, [e.target.name]: e.target.value });
   };
@@ -113,6 +122,7 @@ const AddComplaint = () => {
     try {
       const submitData = new FormData();
       Object.keys(formData).forEach(key => {
+        if (key === "registeredBy") return; // Backend derives registeredBy from authenticated user
         if (formData[key] !== null && formData[key] !== undefined && formData[key] !== "") {
           submitData.append(key, formData[key]);
         }
@@ -266,12 +276,12 @@ const AddComplaint = () => {
 
           <div>
             <label className={labelClass}>Actual Date</label>
-            <input type="date" name="actualDate" value={formData.actualDate} onChange={handleChange} className={inputClass} />
+            <input type="date" name="actualDate" value={formData.actualDate} onChange={handleChange} disabled={!hasManageAccess} className={inputClass} />
           </div>
 
           <div>
             <label className={labelClass}>Status <span className="text-[#da251d]">*</span></label>
-            <select name="status" value={formData.status} onChange={handleChange} required className={inputClass}>
+            <select name="status" value={formData.status} onChange={handleChange} required disabled={!hasManageAccess} className={inputClass}>
               <option value="Pending">Pending</option>
               <option value="In Progress">In Progress</option>
               <option value="On Hold">On Hold</option>
