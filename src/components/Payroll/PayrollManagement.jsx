@@ -19,6 +19,8 @@ import {
   BuildingLibraryIcon,
   CalendarDaysIcon,
   SparklesIcon,
+  PlusIcon,
+  AdjustmentsHorizontalIcon,
 } from "@heroicons/react/24/outline";
 import {
   getPayrolls,
@@ -28,6 +30,8 @@ import {
   deletePayroll,
   getSalaryStructures,
   updateSalaryStructure,
+  getPayrollConfig,
+  updatePayrollConfig,
 } from "../../API/payroll";
 import { getHolidays, saveHoliday, deleteHoliday } from "../../API/holiday";
 import Loader from "../Loader";
@@ -48,18 +52,28 @@ const MONTHS = [
   { value: 12, label: "December" },
 ];
 
+const LEGACY_ALLOWANCE_KEYS = ["hra", "conveyanceAllowance", "otherAllowance"];
+const LEGACY_DEDUCTION_KEYS = ["pfDeduction", "esiDeduction"];
+
 const formatINR = (val) => `₹${Number(val || 0).toLocaleString("en-IN")}`;
 
 const PayrollManagement = () => {
   const now = dayjs();
-  const [activeTab, setActiveTab] = useState("sheet"); // 'sheet' | 'structures'
+  const [activeTab, setActiveTab] = useState("sheet"); // 'sheet' | 'structures' | 'config'
+  const [dateMode, setDateMode] = useState("month"); // 'month' | 'custom'
   const [selectedMonth, setSelectedMonth] = useState(now.month() + 1);
   const [selectedYear, setSelectedYear] = useState(now.year());
+  const [customStartDate, setCustomStartDate] = useState(now.startOf("month").format("YYYY-MM-DD"));
+  const [customEndDate, setCustomEndDate] = useState(now.format("YYYY-MM-DD"));
+
   const [statusFilter, setStatusFilter] = useState("all");
   const [searchQuery, setSearchQuery] = useState("");
 
   const [payrolls, setPayrolls] = useState([]);
   const [structures, setStructures] = useState([]);
+  const [payrollConfig, setPayrollConfig] = useState({ allowances: [], deductions: [] });
+  const [savingConfig, setSavingConfig] = useState(false);
+
   const [loading, setLoading] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -73,7 +87,7 @@ const PayrollManagement = () => {
   const [editForm, setEditForm] = useState({});
   const [savingPayroll, setSavingPayroll] = useState(false);
 
-  const [payoutModal, setPayoutModal] = useState(null); // { ids: [], label: '' }
+  const [payoutModal, setPayoutModal] = useState(null);
   const [payoutForm, setPayoutForm] = useState({
     paymentMethod: "bank_transfer",
     transactionRef: "",
@@ -97,22 +111,56 @@ const PayrollManagement = () => {
     type: "public",
   });
 
-  const activeMonthKey = `${selectedYear}-${String(selectedMonth).padStart(2, "0")}`;
-  const isHolidaysConfirmed = holidaysConfirmedKey === activeMonthKey;
+  // Active pay period boundaries
+  const { activePeriodStart, activePeriodEnd, activePeriodKey, activePeriodLabel } = useMemo(() => {
+    if (dateMode === "custom") {
+      return {
+        activePeriodStart: customStartDate,
+        activePeriodEnd: customEndDate,
+        activePeriodKey: `${customStartDate}_to_${customEndDate}`,
+        activePeriodLabel: `${dayjs(customStartDate).format("DD MMM YYYY")} – ${dayjs(
+          customEndDate
+        ).format("DD MMM YYYY")}`,
+      };
+    }
+    const mStart = dayjs(`${selectedYear}-${String(selectedMonth).padStart(2, "0")}-01`);
+    return {
+      activePeriodStart: mStart.startOf("month").format("YYYY-MM-DD"),
+      activePeriodEnd: mStart.endOf("month").format("YYYY-MM-DD"),
+      activePeriodKey: `${selectedYear}-${String(selectedMonth).padStart(2, "0")}`,
+      activePeriodLabel: `${MONTHS[selectedMonth - 1]?.label} ${selectedYear}`,
+    };
+  }, [dateMode, selectedMonth, selectedYear, customStartDate, customEndDate]);
+
+  const isHolidaysConfirmed = holidaysConfirmedKey === activePeriodKey;
 
   const years = useMemo(() => {
     const cur = now.year();
     return [cur - 2, cur - 1, cur, cur + 1];
   }, [now]);
 
+  const fetchConfig = useCallback(async () => {
+    try {
+      const res = await getPayrollConfig();
+      if (res.data) {
+        setPayrollConfig({
+          allowances: res.data.allowances || [],
+          deductions: res.data.deductions || [],
+        });
+      }
+    } catch (err) {
+      console.error("Failed to load payroll config:", err);
+    }
+  }, []);
+
   const fetchPayrolls = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await getPayrolls({
-        month: selectedMonth,
-        year: selectedYear,
-        status: statusFilter,
-      });
+      const params =
+        dateMode === "custom"
+          ? { startDate: customStartDate, endDate: customEndDate, status: statusFilter }
+          : { month: selectedMonth, year: selectedYear, status: statusFilter };
+      const res = await getPayrolls(params);
       setPayrolls(res.data || []);
       setSelectedIds([]);
     } catch (err) {
@@ -121,7 +169,7 @@ const PayrollManagement = () => {
       setLoading(false);
       setIsRefreshing(false);
     }
-  }, [selectedMonth, selectedYear, statusFilter]);
+  }, [dateMode, customStartDate, customEndDate, selectedMonth, selectedYear, statusFilter]);
 
   const fetchStructures = useCallback(async () => {
     setLoading(true);
@@ -136,48 +184,62 @@ const PayrollManagement = () => {
     }
   }, []);
 
-  const fetchMonthHolidays = useCallback(async () => {
+  const fetchPeriodHolidays = useCallback(async () => {
+    if (!activePeriodStart || !activePeriodEnd) return;
     try {
-      const mStart = dayjs(`${selectedYear}-${String(selectedMonth).padStart(2, "0")}-01`);
-      const res = await getHolidays(
-        mStart.startOf("month").format("YYYY-MM-DD"),
-        mStart.endOf("month").format("YYYY-MM-DD")
-      );
+      const res = await getHolidays(activePeriodStart, activePeriodEnd);
       setMonthHolidays(res.data || []);
     } catch (err) {
       console.error("Failed to fetch holidays:", err);
     }
-  }, [selectedMonth, selectedYear]);
+  }, [activePeriodStart, activePeriodEnd]);
 
   useEffect(() => {
-    fetchMonthHolidays();
-    const defaultDate = dayjs(`${selectedYear}-${String(selectedMonth).padStart(2, "0")}-01`).format("YYYY-MM-DD");
-    setNewHolidayForm((prev) => ({ ...prev, date: defaultDate }));
-  }, [fetchMonthHolidays, selectedMonth, selectedYear]);
+    fetchConfig();
+  }, [fetchConfig]);
+
+  useEffect(() => {
+    fetchPeriodHolidays();
+    if (activePeriodStart) {
+      setNewHolidayForm((prev) => ({ ...prev, date: activePeriodStart }));
+    }
+  }, [fetchPeriodHolidays, activePeriodStart]);
 
   useEffect(() => {
     if (activeTab === "sheet") {
       fetchPayrolls();
-    } else {
+    } else if (activeTab === "structures") {
       fetchStructures();
+    } else {
+      fetchConfig();
+      setLoading(false);
+      setIsRefreshing(false);
     }
-  }, [activeTab, fetchPayrolls, fetchStructures]);
+  }, [activeTab, fetchPayrolls, fetchStructures, fetchConfig]);
 
   const handleRefresh = () => {
     setIsRefreshing(true);
-    fetchMonthHolidays();
+    fetchPeriodHolidays();
     if (activeTab === "sheet") fetchPayrolls();
-    else fetchStructures();
+    else if (activeTab === "structures") fetchStructures();
+    else {
+      fetchConfig().finally(() => setIsRefreshing(false));
+    }
   };
 
   const executeGeneratePayroll = async () => {
+    if (dateMode === "custom" && dayjs(customEndDate).isBefore(dayjs(customStartDate))) {
+      toast.error("End date cannot be before start date");
+      return;
+    }
     setGenerating(true);
     try {
-      const res = await generateMonthlyPayroll({
-        month: selectedMonth,
-        year: selectedYear,
-      });
-      toast.success(res.message || "Monthly payroll generated");
+      const payload =
+        dateMode === "custom"
+          ? { startDate: customStartDate, endDate: customEndDate }
+          : { month: selectedMonth, year: selectedYear };
+      const res = await generateMonthlyPayroll(payload);
+      toast.success(res.message || "Payroll generated");
       setActiveTab("sheet");
       fetchPayrolls();
     } catch (err) {
@@ -211,8 +273,8 @@ const PayrollManagement = () => {
       });
       toast.success(res.message || "Holiday updated");
       setNewHolidayForm((prev) => ({ ...prev, title: "" }));
-      setHolidaysConfirmedKey(""); // Require re-confirm after edit
-      fetchMonthHolidays();
+      setHolidaysConfirmedKey("");
+      fetchPeriodHolidays();
     } catch (err) {
       toast.error(err.response?.data?.message || "Failed to save holiday");
     } finally {
@@ -226,7 +288,7 @@ const PayrollManagement = () => {
       await deleteHoliday(id);
       toast.success("Holiday removed");
       setHolidaysConfirmedKey("");
-      fetchMonthHolidays();
+      fetchPeriodHolidays();
     } catch (err) {
       toast.error(err.response?.data?.message || "Failed to delete holiday");
     } finally {
@@ -234,15 +296,18 @@ const PayrollManagement = () => {
     }
   };
 
-  const handleMarkMonthSundays = async () => {
-    const mStart = dayjs(`${selectedYear}-${String(selectedMonth).padStart(2, "0")}-01`);
-    const daysCount = mStart.daysInMonth();
+  const handleMarkPeriodSundays = async () => {
     const sundays = [];
-    for (let d = 1; d <= daysCount; d++) {
-      const cur = mStart.date(d);
+    let cur = dayjs(activePeriodStart);
+    const end = dayjs(activePeriodEnd);
+    while (cur.isBefore(end) || cur.isSame(end, "day")) {
       if (cur.day() === 0) sundays.push(cur.format("YYYY-MM-DD"));
+      cur = cur.add(1, "day");
     }
-    if (sundays.length === 0) return;
+    if (sundays.length === 0) {
+      toast("No Sundays in selected date range");
+      return;
+    }
     setSavingHoliday(true);
     try {
       const res = await saveHoliday({
@@ -252,7 +317,7 @@ const PayrollManagement = () => {
       });
       toast.success(res.message || `Marked ${sundays.length} Sundays Off`);
       setHolidaysConfirmedKey("");
-      fetchMonthHolidays();
+      fetchPeriodHolidays();
     } catch (err) {
       toast.error(err.response?.data?.message || "Failed to mark Sundays");
     } finally {
@@ -261,14 +326,62 @@ const PayrollManagement = () => {
   };
 
   const handleConfirmHolidays = async (shouldGenerate = false) => {
-    setHolidaysConfirmedKey(activeMonthKey);
+    setHolidaysConfirmedKey(activePeriodKey);
     setHolidayModalOpen(false);
-    toast.success(
-      `Confirmed ${monthHolidays.length} holiday(s) for ${MONTHS[selectedMonth - 1]?.label} ${selectedYear}`
-    );
+    toast.success(`Confirmed ${monthHolidays.length} holiday(s) for ${activePeriodLabel}`);
     if (shouldGenerate || generateAfterConfirm) {
       setGenerateAfterConfirm(false);
       await executeGeneratePayroll();
+    }
+  };
+
+  // Config Tab Handlers
+  const addConfigRow = (section) => {
+    setPayrollConfig((prev) => ({
+      ...prev,
+      [section]: [
+        ...prev[section],
+        {
+          key: `${section === "allowances" ? "allow" : "ded"}_${Date.now()}`,
+          label: "",
+          calcType: "fixed",
+          defaultAmount: 0,
+          isActive: true,
+        },
+      ],
+    }));
+  };
+
+  const updateConfigRow = (section, idx, field, val) => {
+    setPayrollConfig((prev) => {
+      const next = [...prev[section]];
+      next[idx] = { ...next[idx], [field]: val };
+      return { ...prev, [section]: next };
+    });
+  };
+
+  const removeConfigRow = (section, idx) => {
+    setPayrollConfig((prev) => ({
+      ...prev,
+      [section]: prev[section].filter((_, i) => i !== idx),
+    }));
+  };
+
+  const handleSaveConfig = async () => {
+    setSavingConfig(true);
+    try {
+      const res = await updatePayrollConfig(payrollConfig);
+      if (res.data) {
+        setPayrollConfig({
+          allowances: res.data.allowances || [],
+          deductions: res.data.deductions || [],
+        });
+      }
+      toast.success(res.message || "Allowance & Deduction configuration saved");
+    } catch (err) {
+      toast.error(err.response?.data?.message || "Failed to save configuration");
+    } finally {
+      setSavingConfig(false);
     }
   };
 
@@ -323,7 +436,6 @@ const PayrollManagement = () => {
     };
   }, [payrolls]);
 
-  // Selection handlers
   const unpaidVisibleIds = useMemo(
     () => displayedPayrolls.filter((p) => p.status !== "paid").map((p) => p._id),
     [displayedPayrolls]
@@ -346,6 +458,15 @@ const PayrollManagement = () => {
   // Edit Payroll Item
   const openEditPayroll = (p) => {
     setEditingPayroll(p);
+    const customAllowMap = {};
+    (p.customAllowances || []).forEach((a) => {
+      customAllowMap[a.key] = a.amount || 0;
+    });
+    const customDedMap = {};
+    (p.customDeductions || []).forEach((d) => {
+      customDedMap[d.key] = d.amount || 0;
+    });
+
     setEditForm({
       baseSalary: p.baseSalary || 0,
       hra: p.hra || 0,
@@ -357,6 +478,8 @@ const PayrollManagement = () => {
       pfDeduction: p.pfDeduction || 0,
       esiDeduction: p.esiDeduction || 0,
       advanceDeduction: p.advanceDeduction || 0,
+      customAllowMap,
+      customDedMap,
       status: p.status || "draft",
       remarks: p.remarks || "",
     });
@@ -367,7 +490,27 @@ const PayrollManagement = () => {
     if (!editingPayroll) return;
     setSavingPayroll(true);
     try {
-      await updatePayrollItem(editingPayroll._id, editForm);
+      const customAllowances = (payrollConfig.allowances || [])
+        .filter((a) => a.isActive !== false && !LEGACY_ALLOWANCE_KEYS.has(a.key))
+        .map((a) => ({
+          key: a.key,
+          label: a.label,
+          amount: Number(editForm.customAllowMap?.[a.key]) || 0,
+        }));
+
+      const customDeductions = (payrollConfig.deductions || [])
+        .filter((d) => d.isActive !== false && !LEGACY_DEDUCTION_KEYS.has(d.key))
+        .map((d) => ({
+          key: d.key,
+          label: d.label,
+          amount: Number(editForm.customDedMap?.[d.key]) || 0,
+        }));
+
+      await updatePayrollItem(editingPayroll._id, {
+        ...editForm,
+        customAllowances,
+        customDeductions,
+      });
       toast.success("Payroll adjustment saved");
       setEditingPayroll(null);
       fetchPayrolls();
@@ -378,7 +521,6 @@ const PayrollManagement = () => {
     }
   };
 
-  // Mark Paid Modal
   const openPayoutModal = (ids, label) => {
     setPayoutModal({ ids, label });
     setPayoutForm({
@@ -421,6 +563,15 @@ const PayrollManagement = () => {
   // Edit Salary Structure
   const openEditStructure = (s) => {
     setEditingStructure(s);
+    const customAllowMap = {};
+    (s.customAllowances || []).forEach((a) => {
+      customAllowMap[a.key] = a.amount || 0;
+    });
+    const customDedMap = {};
+    (s.customDeductions || []).forEach((d) => {
+      customDedMap[d.key] = d.amount || 0;
+    });
+
     setStructureForm({
       baseSalary: s.baseSalary || 0,
       hra: s.hra || 0,
@@ -429,6 +580,8 @@ const PayrollManagement = () => {
       pfDeduction: s.pfDeduction || 0,
       esiDeduction: s.esiDeduction || 0,
       otHourlyRate: s.otHourlyRate || 0,
+      customAllowMap,
+      customDedMap,
       bankName: s.bankName || "",
       accountNumber: s.accountNumber || "",
       ifscCode: s.ifscCode || "",
@@ -440,7 +593,27 @@ const PayrollManagement = () => {
     if (!editingStructure) return;
     setSavingStructure(true);
     try {
-      await updateSalaryStructure(editingStructure._id, structureForm);
+      const customAllowances = (payrollConfig.allowances || [])
+        .filter((a) => a.isActive !== false && !LEGACY_ALLOWANCE_KEYS.has(a.key))
+        .map((a) => ({
+          key: a.key,
+          label: a.label,
+          amount: Number(structureForm.customAllowMap?.[a.key]) || 0,
+        }));
+
+      const customDeductions = (payrollConfig.deductions || [])
+        .filter((d) => d.isActive !== false && !LEGACY_DEDUCTION_KEYS.has(d.key))
+        .map((d) => ({
+          key: d.key,
+          label: d.label,
+          amount: Number(structureForm.customDedMap?.[d.key]) || 0,
+        }));
+
+      await updateSalaryStructure(editingStructure._id, {
+        ...structureForm,
+        customAllowances,
+        customDeductions,
+      });
       toast.success(`Salary structure saved for ${editingStructure.name}`);
       setEditingStructure(null);
       fetchStructures();
@@ -451,17 +624,16 @@ const PayrollManagement = () => {
     }
   };
 
-  // Export CSV
   const handleExportCSV = () => {
     if (displayedPayrolls.length === 0) {
       toast.error("No payroll records to export");
       return;
     }
-    const monthLabel = `${MONTH_NAMES_SHORT(selectedMonth)}_${selectedYear}`;
     const headers = [
       "S.NO",
       "EMPLOYEE",
       "ROLE",
+      "PERIOD",
       "PRESENT DAYS",
       "PAID LEAVES",
       "ABSENT DAYS",
@@ -472,7 +644,7 @@ const PayrollManagement = () => {
       "BONUS",
       "GROSS EARNINGS",
       "LOP DEDUCTION",
-      "PF + ESI",
+      "STATUTORY & OTHER DED.",
       "ADVANCE",
       "TOTAL DEDUCTIONS",
       "NET SALARY",
@@ -482,15 +654,21 @@ const PayrollManagement = () => {
     ];
 
     const rows = displayedPayrolls.map((p, idx) => {
+      const extraAllow = (p.customAllowances || []).reduce((s, a) => s + (Number(a.amount) || 0), 0);
       const allowances =
         (Number(p.hra) || 0) +
         (Number(p.conveyanceAllowance) || 0) +
-        (Number(p.otherAllowance) || 0);
-      const statutory = (Number(p.pfDeduction) || 0) + (Number(p.esiDeduction) || 0);
+        (Number(p.otherAllowance) || 0) +
+        extraAllow;
+      const extraDed = (p.customDeductions || []).reduce((s, d) => s + (Number(d.amount) || 0), 0);
+      const statutory =
+        (Number(p.pfDeduction) || 0) + (Number(p.esiDeduction) || 0) + extraDed;
+
       return [
         idx + 1,
         `"${(p.auditor?.name || "—").replace(/"/g, '""')}"`,
         `"${(p.auditor?.designation || p.auditor?.role || "—").replace(/"/g, '""')}"`,
+        `"${activePeriodLabel}"`,
         p.presentDays || 0,
         p.approvedLeaveDays || 0,
         p.absentDays || 0,
@@ -514,7 +692,7 @@ const PayrollManagement = () => {
     const csvContent =
       "data:text/csv;charset=utf-8," +
       [
-        `AYNGARAN FOODS PRIVATE LIMITED - PAYROLL SHEET (${monthLabel})`,
+        `AYNGARAN FOODS PRIVATE LIMITED - PAYROLL SHEET (${activePeriodLabel})`,
         `Total Net Payable: ${formatINR(metrics.totalNet)}`,
         "",
       ]
@@ -525,12 +703,15 @@ const PayrollManagement = () => {
     const encodedUri = encodeURI(csvContent);
     const link = document.createElement("a");
     link.setAttribute("href", encodedUri);
-    link.setAttribute("download", `CCB_Payroll_${monthLabel}.csv`);
+    link.setAttribute("download", `CCB_Payroll_${activePeriodKey}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
     toast.success("Payroll CSV exported");
   };
+
+  const activeAllowancesCfg = (payrollConfig.allowances || []).filter((a) => a.isActive !== false);
+  const activeDeductionsCfg = (payrollConfig.deductions || []).filter((d) => d.isActive !== false);
 
   return (
     <div className="min-h-screen poppins-regular text-slate-700 text-xs pb-10 font-sans">
@@ -544,44 +725,87 @@ const PayrollManagement = () => {
                 FINANCE & WORKFORCE PAYROLL
               </span>
               <span className="px-1.5 py-0.2 rounded bg-slate-100 text-[9px] font-medium text-slate-500 border border-slate-200">
-                Salary Management
+                {dateMode === "custom" ? "Custom Period" : "Monthly Cycle"}
               </span>
             </div>
             <h1 className="text-lg sm:text-xl font-semibold text-slate-800 tracking-tight mt-0.5">
               Salary & Payroll Management
             </h1>
             <p className="text-[11px] text-slate-400 mt-0.5 font-normal">
-              Configure employee salary structures, auto-calculate monthly pay from attendance & approved OT, and disburse payslips.
+              Configure allowances & deductions, run monthly or custom date range payroll, and disburse payslips.
             </p>
           </div>
 
           {/* Action Toolbar */}
           <div className="flex flex-wrap items-center gap-2">
-            {/* Month & Year Picker */}
-            <div className="flex items-center bg-slate-100 rounded-md px-2 py-1 border border-slate-200 gap-1">
-              <select
-                value={selectedMonth}
-                onChange={(e) => setSelectedMonth(Number(e.target.value))}
-                className="bg-transparent text-slate-700 outline-none cursor-pointer font-semibold text-xs"
+            {/* Date Mode Switcher */}
+            <div className="flex items-center bg-slate-100 p-0.5 rounded-md border border-slate-200 text-[11px]">
+              <button
+                type="button"
+                onClick={() => setDateMode("month")}
+                className={`px-2 py-1 rounded font-medium transition ${
+                  dateMode === "month"
+                    ? "bg-white text-red-600 shadow-xs font-semibold"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
               >
-                {MONTHS.map((m) => (
-                  <option key={m.value} value={m.value}>
-                    {m.label}
-                  </option>
-                ))}
-              </select>
-              <select
-                value={selectedYear}
-                onChange={(e) => setSelectedYear(Number(e.target.value))}
-                className="bg-transparent text-slate-700 outline-none cursor-pointer font-semibold text-xs border-l border-slate-300 pl-1.5"
+                Month
+              </button>
+              <button
+                type="button"
+                onClick={() => setDateMode("custom")}
+                className={`px-2 py-1 rounded font-medium transition ${
+                  dateMode === "custom"
+                    ? "bg-white text-red-600 shadow-xs font-semibold"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
               >
-                {years.map((y) => (
-                  <option key={y} value={y}>
-                    {y}
-                  </option>
-                ))}
-              </select>
+                Custom Dates
+              </button>
             </div>
+
+            {dateMode === "month" ? (
+              <div className="flex items-center bg-slate-100 rounded-md px-2 py-1 border border-slate-200 gap-1">
+                <select
+                  value={selectedMonth}
+                  onChange={(e) => setSelectedMonth(Number(e.target.value))}
+                  className="bg-transparent text-slate-700 outline-none cursor-pointer font-semibold text-xs"
+                >
+                  {MONTHS.map((m) => (
+                    <option key={m.value} value={m.value}>
+                      {m.label}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={selectedYear}
+                  onChange={(e) => setSelectedYear(Number(e.target.value))}
+                  className="bg-transparent text-slate-700 outline-none cursor-pointer font-semibold text-xs border-l border-slate-300 pl-1.5"
+                >
+                  {years.map((y) => (
+                    <option key={y} value={y}>
+                      {y}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ) : (
+              <div className="flex items-center bg-slate-100 rounded-md px-2 py-1 border border-slate-200 gap-1.5">
+                <input
+                  type="date"
+                  value={customStartDate}
+                  onChange={(e) => setCustomStartDate(e.target.value)}
+                  className="bg-transparent text-slate-700 outline-none font-semibold text-xs"
+                />
+                <span className="text-slate-400">to</span>
+                <input
+                  type="date"
+                  value={customEndDate}
+                  onChange={(e) => setCustomEndDate(e.target.value)}
+                  className="bg-transparent text-slate-700 outline-none font-semibold text-xs"
+                />
+              </div>
+            )}
 
             {/* Review & Confirm Holidays Button */}
             <button
@@ -594,7 +818,7 @@ const PayrollManagement = () => {
                   ? "bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100"
                   : "bg-sky-50 border-sky-200 text-sky-700 hover:bg-sky-100"
               }`}
-              title="Update and confirm holidays for this month"
+              title="Update and confirm holidays for this period"
             >
               <CalendarDaysIcon className="w-3.5 h-3.5" />
               <span>
@@ -612,7 +836,6 @@ const PayrollManagement = () => {
               <span>{generating ? "Calculating..." : "Generate Payroll"}</span>
             </button>
 
-            {/* Export CSV */}
             {activeTab === "sheet" && (
               <button
                 onClick={handleExportCSV}
@@ -624,7 +847,6 @@ const PayrollManagement = () => {
               </button>
             )}
 
-            {/* Refresh */}
             <button
               onClick={handleRefresh}
               title="Refresh Data"
@@ -637,7 +859,6 @@ const PayrollManagement = () => {
 
         {/* ── 2. Top Summary KPI Ribbon (4 Cards) ── */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-3">
-          {/* Total Net Payroll */}
           <div className="bg-white p-3 rounded-lg border border-slate-200 shadow-xs hover:shadow-md group transition-all">
             <div className="flex items-center justify-between">
               <span className="text-[10px] font-medium text-slate-400 uppercase tracking-wider truncate">
@@ -650,12 +871,11 @@ const PayrollManagement = () => {
             <div className="mt-1">
               <h3 className="text-xl font-semibold text-slate-800">{formatINR(metrics.totalNet)}</h3>
               <p className="text-[10px] text-slate-400 mt-0.5 truncate">
-                {metrics.totalEmployees} staff in cycle
+                {metrics.totalEmployees} staff • {activePeriodLabel}
               </p>
             </div>
           </div>
 
-          {/* Gross Earnings */}
           <div className="bg-white p-3 rounded-lg border border-slate-200 shadow-xs hover:shadow-md group transition-all">
             <div className="flex items-center justify-between">
               <span className="text-[10px] font-medium text-emerald-600 uppercase tracking-wider truncate">
@@ -673,7 +893,6 @@ const PayrollManagement = () => {
             </div>
           </div>
 
-          {/* Total Deductions */}
           <div className="bg-white p-3 rounded-lg border border-slate-200 shadow-xs hover:shadow-md group transition-all">
             <div className="flex items-center justify-between">
               <span className="text-[10px] font-medium text-rose-600 uppercase tracking-wider truncate">
@@ -686,12 +905,11 @@ const PayrollManagement = () => {
             <div className="mt-1">
               <h3 className="text-xl font-semibold text-rose-600">{formatINR(metrics.totalDeductions)}</h3>
               <p className="text-[10px] text-slate-400 mt-0.5 truncate">
-                LOP + PF + ESI + advances
+                LOP + statutory + advances
               </p>
             </div>
           </div>
 
-          {/* Disbursement Status */}
           <div className="bg-white p-3 rounded-lg border border-slate-200 shadow-xs hover:shadow-md group transition-all">
             <div className="flex items-center justify-between">
               <span className="text-[10px] font-medium text-blue-600 uppercase tracking-wider truncate">
@@ -718,8 +936,7 @@ const PayrollManagement = () => {
 
         {/* ── 3. Interactive Mode Tabs & Search Console ── */}
         <div className="bg-white p-2.5 rounded-lg border border-slate-200/80 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-2.5">
-          {/* Tabs */}
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
             <button
               onClick={() => setActiveTab("sheet")}
               className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-all ${
@@ -729,7 +946,7 @@ const PayrollManagement = () => {
               }`}
             >
               <DocumentTextIcon className="w-3.5 h-3.5" />
-              <span>Monthly Payroll Sheet</span>
+              <span>Payroll Sheet</span>
             </button>
             <button
               onClick={() => setActiveTab("structures")}
@@ -742,54 +959,66 @@ const PayrollManagement = () => {
               <Cog6ToothIcon className="w-3.5 h-3.5" />
               <span>Salary Structures</span>
             </button>
+            <button
+              onClick={() => setActiveTab("config")}
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-all ${
+                activeTab === "config"
+                  ? "bg-red-600 text-white shadow-xs font-semibold"
+                  : "text-slate-600 hover:bg-slate-100"
+              }`}
+            >
+              <AdjustmentsHorizontalIcon className="w-3.5 h-3.5" />
+              <span>Allowance & Deduction Config</span>
+            </button>
           </div>
 
-          {/* Search & Bulk Actions */}
-          <div className="flex flex-wrap items-center gap-2">
-            {activeTab === "sheet" && selectedIds.length > 0 && (
-              <button
-                onClick={() =>
-                  openPayoutModal(selectedIds, `${selectedIds.length} selected employees`)
-                }
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-xs transition-colors"
-              >
-                <CheckCircleIcon className="w-3.5 h-3.5" />
-                <span>Mark {selectedIds.length} Paid</span>
-              </button>
-            )}
-
-            {activeTab === "sheet" && (
-              <select
-                value={statusFilter}
-                onChange={(e) => setStatusFilter(e.target.value)}
-                className="bg-slate-50 border border-slate-200 rounded-md px-2.5 py-1.5 text-xs font-medium text-slate-700 focus:outline-none focus:border-red-500"
-              >
-                <option value="all">All Statuses</option>
-                <option value="draft">Draft</option>
-                <option value="processed">Processed</option>
-                <option value="paid">Paid</option>
-              </select>
-            )}
-
-            <div className="relative min-w-[200px]">
-              <MagnifyingGlassIcon className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400" />
-              <input
-                type="text"
-                placeholder="Search employee or role..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full bg-slate-50 border border-slate-200 rounded-md pl-8 pr-7 py-1.5 text-xs font-medium text-slate-800 focus:outline-none focus:border-red-500"
-              />
-              {searchQuery && (
+          {activeTab !== "config" && (
+            <div className="flex flex-wrap items-center gap-2">
+              {activeTab === "sheet" && selectedIds.length > 0 && (
                 <button
-                  onClick={() => setSearchQuery("")}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                  onClick={() =>
+                    openPayoutModal(selectedIds, `${selectedIds.length} selected employees`)
+                  }
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-xs transition-colors"
                 >
-                  <XMarkIcon className="w-3.5 h-3.5" />
+                  <CheckCircleIcon className="w-3.5 h-3.5" />
+                  <span>Mark {selectedIds.length} Paid</span>
                 </button>
               )}
+
+              {activeTab === "sheet" && (
+                <select
+                  value={statusFilter}
+                  onChange={(e) => setStatusFilter(e.target.value)}
+                  className="bg-slate-50 border border-slate-200 rounded-md px-2.5 py-1.5 text-xs font-medium text-slate-700 focus:outline-none focus:border-red-500"
+                >
+                  <option value="all">All Statuses</option>
+                  <option value="draft">Draft</option>
+                  <option value="processed">Processed</option>
+                  <option value="paid">Paid</option>
+                </select>
+              )}
+
+              <div className="relative min-w-[200px]">
+                <MagnifyingGlassIcon className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400" />
+                <input
+                  type="text"
+                  placeholder="Search employee or role..."
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  className="w-full bg-slate-50 border border-slate-200 rounded-md pl-8 pr-7 py-1.5 text-xs font-medium text-slate-800 focus:outline-none focus:border-red-500"
+                />
+                {searchQuery && (
+                  <button
+                    onClick={() => setSearchQuery("")}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                  >
+                    <XMarkIcon className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
             </div>
-          </div>
+          )}
         </div>
 
         {/* ── 4. Tab Content ── */}
@@ -797,15 +1026,231 @@ const PayrollManagement = () => {
           <div className="bg-white rounded-lg p-12 border border-slate-200/80 shadow-xs flex items-center justify-center min-h-[300px]">
             <Loader />
           </div>
+        ) : activeTab === "config" ? (
+          /* ── Allowance & Deduction Configuration Tab ── */
+          <div className="space-y-4">
+            <div className="bg-white rounded-lg border border-slate-200/80 shadow-xs p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h2 className="text-sm font-bold text-slate-800">
+                  Configure Global Allowances & Deductions
+                </h2>
+                <p className="text-[11px] text-slate-400 mt-0.5">
+                  Add, rename, or configure fixed (₹) or percentage-of-basic (%) components used when generating payroll.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleSaveConfig}
+                disabled={savingConfig}
+                className="px-4 py-2 rounded-md bg-red-600 hover:bg-red-700 disabled:bg-slate-300 text-white text-xs font-semibold shadow-xs transition-colors"
+              >
+                {savingConfig ? "Saving..." : "Save Configuration"}
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              {/* Allowances Card */}
+              <div className="bg-white rounded-lg border border-slate-200/80 shadow-xs overflow-hidden">
+                <div className="px-4 py-3 bg-emerald-50/70 border-b border-emerald-100 flex items-center justify-between">
+                  <span className="text-xs font-bold uppercase tracking-wider text-emerald-800">
+                    Allowances ({payrollConfig.allowances.length})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => addConfigRow("allowances")}
+                    className="flex items-center gap-1 px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold"
+                  >
+                    <PlusIcon className="w-3.5 h-3.5" />
+                    <span>Add Allowance</span>
+                  </button>
+                </div>
+                <div className="p-4 space-y-2.5">
+                  {payrollConfig.allowances.map((item, idx) => (
+                    <div
+                      key={item.key || idx}
+                      className="grid grid-cols-12 gap-2 items-center p-2.5 rounded-lg bg-slate-50 border border-slate-200/80"
+                    >
+                      <div className="col-span-5">
+                        <label className="block text-[9px] font-semibold text-slate-400 uppercase mb-0.5">
+                          Label
+                        </label>
+                        <input
+                          type="text"
+                          value={item.label}
+                          onChange={(e) =>
+                            updateConfigRow("allowances", idx, "label", e.target.value)
+                          }
+                          placeholder="e.g. Food Allowance"
+                          className="w-full bg-white border border-slate-200 rounded px-2 py-1 text-xs font-medium text-slate-800"
+                        />
+                      </div>
+                      <div className="col-span-3">
+                        <label className="block text-[9px] font-semibold text-slate-400 uppercase mb-0.5">
+                          Type
+                        </label>
+                        <select
+                          value={item.calcType}
+                          onChange={(e) =>
+                            updateConfigRow("allowances", idx, "calcType", e.target.value)
+                          }
+                          className="w-full bg-white border border-slate-200 rounded px-1.5 py-1 text-xs text-slate-700"
+                        >
+                          <option value="fixed">Fixed (₹)</option>
+                          <option value="percent_of_base">% Basic</option>
+                        </select>
+                      </div>
+                      <div className="col-span-2">
+                        <label className="block text-[9px] font-semibold text-slate-400 uppercase mb-0.5">
+                          Default
+                        </label>
+                        <input
+                          type="number"
+                          min="0"
+                          value={item.defaultAmount}
+                          onChange={(e) =>
+                            updateConfigRow(
+                              "allowances",
+                              idx,
+                              "defaultAmount",
+                              Number(e.target.value)
+                            )
+                          }
+                          className="w-full bg-white border border-slate-200 rounded px-2 py-1 text-xs font-medium text-slate-800"
+                        />
+                      </div>
+                      <div className="col-span-2 flex items-center justify-end gap-1.5 pt-3">
+                        <input
+                          type="checkbox"
+                          checked={item.isActive !== false}
+                          onChange={(e) =>
+                            updateConfigRow("allowances", idx, "isActive", e.target.checked)
+                          }
+                          title="Active"
+                          className="rounded border-slate-300 text-red-600 cursor-pointer"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => removeConfigRow("allowances", idx)}
+                          className="p-1 text-slate-400 hover:text-rose-600"
+                          title="Remove"
+                        >
+                          <TrashIcon className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                  {payrollConfig.allowances.length === 0 && (
+                    <p className="text-center text-slate-400 py-4">No allowances configured.</p>
+                  )}
+                </div>
+              </div>
+
+              {/* Deductions Card */}
+              <div className="bg-white rounded-lg border border-slate-200/80 shadow-xs overflow-hidden">
+                <div className="px-4 py-3 bg-rose-50/70 border-b border-rose-100 flex items-center justify-between">
+                  <span className="text-xs font-bold uppercase tracking-wider text-rose-800">
+                    Deductions ({payrollConfig.deductions.length})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => addConfigRow("deductions")}
+                    className="flex items-center gap-1 px-2.5 py-1 rounded bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-semibold"
+                  >
+                    <PlusIcon className="w-3.5 h-3.5" />
+                    <span>Add Deduction</span>
+                  </button>
+                </div>
+                <div className="p-4 space-y-2.5">
+                  {payrollConfig.deductions.map((item, idx) => (
+                    <div
+                      key={item.key || idx}
+                      className="grid grid-cols-12 gap-2 items-center p-2.5 rounded-lg bg-slate-50 border border-slate-200/80"
+                    >
+                      <div className="col-span-5">
+                        <label className="block text-[9px] font-semibold text-slate-400 uppercase mb-0.5">
+                          Label
+                        </label>
+                        <input
+                          type="text"
+                          value={item.label}
+                          onChange={(e) =>
+                            updateConfigRow("deductions", idx, "label", e.target.value)
+                          }
+                          placeholder="e.g. TDS / Uniform"
+                          className="w-full bg-white border border-slate-200 rounded px-2 py-1 text-xs font-medium text-slate-800"
+                        />
+                      </div>
+                      <div className="col-span-3">
+                        <label className="block text-[9px] font-semibold text-slate-400 uppercase mb-0.5">
+                          Type
+                        </label>
+                        <select
+                          value={item.calcType}
+                          onChange={(e) =>
+                            updateConfigRow("deductions", idx, "calcType", e.target.value)
+                          }
+                          className="w-full bg-white border border-slate-200 rounded px-1.5 py-1 text-xs text-slate-700"
+                        >
+                          <option value="fixed">Fixed (₹)</option>
+                          <option value="percent_of_base">% Basic</option>
+                        </select>
+                      </div>
+                      <div className="col-span-2">
+                        <label className="block text-[9px] font-semibold text-slate-400 uppercase mb-0.5">
+                          Default
+                        </label>
+                        <input
+                          type="number"
+                          min="0"
+                          value={item.defaultAmount}
+                          onChange={(e) =>
+                            updateConfigRow(
+                              "deductions",
+                              idx,
+                              "defaultAmount",
+                              Number(e.target.value)
+                            )
+                          }
+                          className="w-full bg-white border border-slate-200 rounded px-2 py-1 text-xs font-medium text-slate-800"
+                        />
+                      </div>
+                      <div className="col-span-2 flex items-center justify-end gap-1.5 pt-3">
+                        <input
+                          type="checkbox"
+                          checked={item.isActive !== false}
+                          onChange={(e) =>
+                            updateConfigRow("deductions", idx, "isActive", e.target.checked)
+                          }
+                          title="Active"
+                          className="rounded border-slate-300 text-red-600 cursor-pointer"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => removeConfigRow("deductions", idx)}
+                          className="p-1 text-slate-400 hover:text-rose-600"
+                          title="Remove"
+                        >
+                          <TrashIcon className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                  {payrollConfig.deductions.length === 0 && (
+                    <p className="text-center text-slate-400 py-4">No deductions configured.</p>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
         ) : activeTab === "sheet" ? (
           displayedPayrolls.length === 0 ? (
             <div className="bg-white rounded-lg p-12 border border-slate-200/80 shadow-xs text-center">
               <BanknotesIcon className="w-10 h-10 text-slate-300 mx-auto mb-2" />
               <h3 className="text-sm font-semibold text-slate-700 mb-1">
-                No Payroll Generated for {MONTHS[selectedMonth - 1]?.label} {selectedYear}
+                No Payroll Generated for {activePeriodLabel}
               </h3>
               <p className="text-xs text-slate-400 max-w-md mx-auto mb-4">
-                Ensure employee salary structures are configured, then click "Generate Payroll" to compute attendance, leaves, and approved OT automatically.
+                Ensure employee salary structures are configured, then click &ldquo;Generate Payroll&rdquo; to compute attendance, leaves, holidays, and approved OT automatically.
               </p>
               <div className="flex items-center justify-center gap-2">
                 <button
@@ -855,10 +1300,15 @@ const PayrollManagement = () => {
                     </thead>
                     <tbody className="divide-y divide-slate-100 bg-white">
                       {displayedPayrolls.map((p) => {
+                        const extraAllow = (p.customAllowances || []).reduce(
+                          (s, a) => s + (Number(a.amount) || 0),
+                          0
+                        );
                         const allowances =
                           (Number(p.hra) || 0) +
                           (Number(p.conveyanceAllowance) || 0) +
-                          (Number(p.otherAllowance) || 0);
+                          (Number(p.otherAllowance) || 0) +
+                          extraAllow;
                         const extraPay = (Number(p.otPay) || 0) + (Number(p.bonus) || 0);
                         const isPaid = p.status === "paid";
 
@@ -875,7 +1325,6 @@ const PayrollManagement = () => {
                               )}
                             </td>
 
-                            {/* Employee */}
                             <td className="px-3 py-3">
                               <div className="flex items-center gap-2.5">
                                 <div className="w-8 h-8 rounded-md bg-red-50 text-red-600 flex items-center justify-center font-bold text-xs shrink-0 border border-red-100">
@@ -892,7 +1341,6 @@ const PayrollManagement = () => {
                               </div>
                             </td>
 
-                            {/* Attendance & OT */}
                             <td className="px-3 py-3">
                               <div className="flex flex-wrap gap-1 text-[10px]">
                                 <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 font-medium">
@@ -912,13 +1360,11 @@ const PayrollManagement = () => {
                               </div>
                             </td>
 
-                            {/* Base + Allowances */}
                             <td className="px-3 py-3 text-right">
                               <div className="font-semibold text-slate-800">{formatINR(p.baseSalary)}</div>
                               <div className="text-[10px] text-slate-400">+{formatINR(allowances)} allow.</div>
                             </td>
 
-                            {/* OT + Bonus */}
                             <td className="px-3 py-3 text-right">
                               <div className="font-medium text-emerald-700">+{formatINR(extraPay)}</div>
                               <div className="text-[10px] text-slate-400">
@@ -926,7 +1372,6 @@ const PayrollManagement = () => {
                               </div>
                             </td>
 
-                            {/* Deductions */}
                             <td className="px-3 py-3 text-right">
                               <div className="font-medium text-rose-600">-{formatINR(p.totalDeductions)}</div>
                               <div className="text-[10px] text-slate-400">
@@ -934,14 +1379,12 @@ const PayrollManagement = () => {
                               </div>
                             </td>
 
-                            {/* Net Pay */}
                             <td className="px-3 py-3 text-right">
                               <span className="text-sm font-bold text-slate-900">
                                 {formatINR(p.netSalary)}
                               </span>
                             </td>
 
-                            {/* Status */}
                             <td className="px-3 py-3 text-center">
                               {isPaid ? (
                                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-emerald-50 text-emerald-700 border border-emerald-200">
@@ -960,7 +1403,6 @@ const PayrollManagement = () => {
                               )}
                             </td>
 
-                            {/* Actions */}
                             <td className="px-3 py-3 text-right">
                               <div className="flex items-center justify-end gap-1">
                                 <button
@@ -1087,8 +1529,8 @@ const PayrollManagement = () => {
                     <th className="px-4 py-3 text-left">#</th>
                     <th className="px-4 py-3 text-left">Staff Member</th>
                     <th className="px-4 py-3 text-right">Base Salary</th>
-                    <th className="px-4 py-3 text-right">Allowances (HRA/Conv/Other)</th>
-                    <th className="px-4 py-3 text-right">PF / ESI</th>
+                    <th className="px-4 py-3 text-right">Allowances</th>
+                    <th className="px-4 py-3 text-right">Deductions</th>
                     <th className="px-4 py-3 text-right">OT Rate / Hr</th>
                     <th className="px-4 py-3 text-left">Bank Details</th>
                     <th className="px-4 py-3 text-right">Configure</th>
@@ -1096,11 +1538,22 @@ const PayrollManagement = () => {
                 </thead>
                 <tbody className="divide-y divide-slate-100 bg-white">
                   {displayedStructures.map((s, idx) => {
+                    const extraAllow = (s.customAllowances || []).reduce(
+                      (sum, a) => sum + (Number(a.amount) || 0),
+                      0
+                    );
                     const totalAllow =
                       (Number(s.hra) || 0) +
                       (Number(s.conveyanceAllowance) || 0) +
-                      (Number(s.otherAllowance) || 0);
-                    const totalStat = (Number(s.pfDeduction) || 0) + (Number(s.esiDeduction) || 0);
+                      (Number(s.otherAllowance) || 0) +
+                      extraAllow;
+                    const extraDed = (s.customDeductions || []).reduce(
+                      (sum, d) => sum + (Number(d.amount) || 0),
+                      0
+                    );
+                    const totalStat =
+                      (Number(s.pfDeduction) || 0) + (Number(s.esiDeduction) || 0) + extraDed;
+
                     return (
                       <tr key={s._id} className="hover:bg-slate-50/70 transition-colors">
                         <td className="px-4 py-3 text-slate-400">{idx + 1}</td>
@@ -1165,7 +1618,7 @@ const PayrollManagement = () => {
         <PayslipModal payroll={payslipRecord} onClose={() => setPayslipRecord(null)} />
       )}
 
-      {/* ── Adjust Payroll Modal ── */}
+      {/* ── Adjust Payroll Modal (Dynamic Allowances & Deductions) ── */}
       {editingPayroll && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-xs px-4">
           <div className="bg-white rounded-xl shadow-xl w-full max-w-lg p-5 border border-slate-200 max-h-[90vh] overflow-y-auto">
@@ -1175,7 +1628,7 @@ const PayrollManagement = () => {
                   Adjust Payroll — {editingPayroll.auditor?.name}
                 </h3>
                 <p className="text-[11px] text-slate-400">
-                  Override earnings, bonuses, or deductions for this pay cycle
+                  Override earnings, allowances, bonuses, or deductions for this pay cycle
                 </p>
               </div>
               <button
@@ -1190,14 +1643,9 @@ const PayrollManagement = () => {
               <div className="grid grid-cols-2 gap-3">
                 {[
                   { key: "baseSalary", label: "Base Salary (₹)" },
-                  { key: "hra", label: "HRA (₹)" },
-                  { key: "conveyanceAllowance", label: "Conveyance (₹)" },
-                  { key: "otherAllowance", label: "Other Allowance (₹)" },
                   { key: "otPay", label: "Overtime Pay (₹)" },
                   { key: "bonus", label: "Bonus / Incentive (₹)" },
                   { key: "lopDeduction", label: "LOP Deduction (₹)" },
-                  { key: "pfDeduction", label: "PF Deduction (₹)" },
-                  { key: "esiDeduction", label: "ESI Deduction (₹)" },
                   { key: "advanceDeduction", label: "Advance Deduction (₹)" },
                 ].map((f) => (
                   <div key={f.key}>
@@ -1215,6 +1663,70 @@ const PayrollManagement = () => {
                     />
                   </div>
                 ))}
+
+                {/* Dynamic Configured Allowances */}
+                {activeAllowancesCfg.map((a) => {
+                  const isLegacy = LEGACY_ALLOWANCE_KEYS.has(a.key);
+                  const val = isLegacy
+                    ? editForm[a.key] ?? 0
+                    : editForm.customAllowMap?.[a.key] ?? 0;
+                  return (
+                    <div key={a.key}>
+                      <label className="block text-[10px] font-semibold text-emerald-700 uppercase tracking-wider mb-1">
+                        + {a.label} (₹)
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        value={val}
+                        onChange={(e) => {
+                          const num = Number(e.target.value);
+                          if (isLegacy) {
+                            setEditForm((prev) => ({ ...prev, [a.key]: num }));
+                          } else {
+                            setEditForm((prev) => ({
+                              ...prev,
+                              customAllowMap: { ...prev.customAllowMap, [a.key]: num },
+                            }));
+                          }
+                        }}
+                        className="w-full bg-emerald-50/40 border border-emerald-200 rounded-md px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:outline-none focus:border-red-500"
+                      />
+                    </div>
+                  );
+                })}
+
+                {/* Dynamic Configured Deductions */}
+                {activeDeductionsCfg.map((d) => {
+                  const isLegacy = LEGACY_DEDUCTION_KEYS.has(d.key);
+                  const val = isLegacy
+                    ? editForm[d.key] ?? 0
+                    : editForm.customDedMap?.[d.key] ?? 0;
+                  return (
+                    <div key={d.key}>
+                      <label className="block text-[10px] font-semibold text-rose-700 uppercase tracking-wider mb-1">
+                        - {d.label} (₹)
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        value={val}
+                        onChange={(e) => {
+                          const num = Number(e.target.value);
+                          if (isLegacy) {
+                            setEditForm((prev) => ({ ...prev, [d.key]: num }));
+                          } else {
+                            setEditForm((prev) => ({
+                              ...prev,
+                              customDedMap: { ...prev.customDedMap, [d.key]: num },
+                            }));
+                          }
+                        }}
+                        className="w-full bg-rose-50/40 border border-rose-200 rounded-md px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:outline-none focus:border-red-500"
+                      />
+                    </div>
+                  );
+                })}
               </div>
 
               <div className="grid grid-cols-2 gap-3">
@@ -1325,7 +1837,7 @@ const PayrollManagement = () => {
                   type="text"
                   value={payoutForm.remarks}
                   onChange={(e) => setPayoutForm((prev) => ({ ...prev, remarks: e.target.value }))}
-                  placeholder="e.g. Monthly salary credited"
+                  placeholder="e.g. Salary credited"
                   className="w-full bg-slate-50 border border-slate-200 rounded-md px-2.5 py-1.5 text-xs font-medium text-slate-800"
                 />
               </div>
@@ -1351,7 +1863,7 @@ const PayrollManagement = () => {
         </div>
       )}
 
-      {/* ── Edit Salary Structure Modal ── */}
+      {/* ── Edit Salary Structure Modal (Dynamic Allowances & Deductions) ── */}
       {editingStructure && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-xs px-4">
           <div className="bg-white rounded-xl shadow-xl w-full max-w-lg p-5 border border-slate-200 max-h-[90vh] overflow-y-auto">
@@ -1361,7 +1873,7 @@ const PayrollManagement = () => {
                   Salary Structure — {editingStructure.name}
                 </h3>
                 <p className="text-[11px] text-slate-400">
-                  Configure recurring monthly earnings, statutory deductions, and bank account
+                  Configure recurring monthly earnings, configured allowances/deductions, and bank account
                 </p>
               </div>
               <button
@@ -1374,33 +1886,99 @@ const PayrollManagement = () => {
 
             <form onSubmit={handleSaveStructure} className="space-y-3.5 mt-4">
               <div className="grid grid-cols-2 gap-3">
-                {[
-                  { key: "baseSalary", label: "Monthly Basic Salary (₹)" },
-                  { key: "hra", label: "HRA Allowance (₹)" },
-                  { key: "conveyanceAllowance", label: "Conveyance Allowance (₹)" },
-                  { key: "otherAllowance", label: "Other Allowance (₹)" },
-                  { key: "pfDeduction", label: "PF Deduction (₹)" },
-                  { key: "esiDeduction", label: "ESI Deduction (₹)" },
-                  { key: "otHourlyRate", label: "OT Rate / Hour (0 = Auto)" },
-                ].map((f) => (
-                  <div key={f.key}>
-                    <label className="block text-[10px] font-semibold text-slate-600 uppercase tracking-wider mb-1">
-                      {f.label}
-                    </label>
-                    <input
-                      type="number"
-                      min="0"
-                      value={structureForm[f.key] ?? 0}
-                      onChange={(e) =>
-                        setStructureForm((prev) => ({
-                          ...prev,
-                          [f.key]: Number(e.target.value),
-                        }))
-                      }
-                      className="w-full bg-slate-50 border border-slate-200 rounded-md px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:outline-none focus:border-red-500"
-                    />
-                  </div>
-                ))}
+                <div>
+                  <label className="block text-[10px] font-semibold text-slate-600 uppercase tracking-wider mb-1">
+                    Monthly Basic Salary (₹)
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={structureForm.baseSalary ?? 0}
+                    onChange={(e) =>
+                      setStructureForm((prev) => ({ ...prev, baseSalary: Number(e.target.value) }))
+                    }
+                    className="w-full bg-slate-50 border border-slate-200 rounded-md px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:outline-none focus:border-red-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-semibold text-slate-600 uppercase tracking-wider mb-1">
+                    OT Rate / Hour (0 = Auto)
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={structureForm.otHourlyRate ?? 0}
+                    onChange={(e) =>
+                      setStructureForm((prev) => ({
+                        ...prev,
+                        otHourlyRate: Number(e.target.value),
+                      }))
+                    }
+                    className="w-full bg-slate-50 border border-slate-200 rounded-md px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:outline-none focus:border-red-500"
+                  />
+                </div>
+
+                {activeAllowancesCfg.map((a) => {
+                  const isLegacy = LEGACY_ALLOWANCE_KEYS.has(a.key);
+                  const val = isLegacy
+                    ? structureForm[a.key] ?? 0
+                    : structureForm.customAllowMap?.[a.key] ?? 0;
+                  return (
+                    <div key={a.key}>
+                      <label className="block text-[10px] font-semibold text-emerald-700 uppercase tracking-wider mb-1">
+                        + {a.label} (₹)
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        value={val}
+                        onChange={(e) => {
+                          const num = Number(e.target.value);
+                          if (isLegacy) {
+                            setStructureForm((prev) => ({ ...prev, [a.key]: num }));
+                          } else {
+                            setStructureForm((prev) => ({
+                              ...prev,
+                              customAllowMap: { ...prev.customAllowMap, [a.key]: num },
+                            }));
+                          }
+                        }}
+                        className="w-full bg-emerald-50/40 border border-emerald-200 rounded-md px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:outline-none focus:border-red-500"
+                      />
+                    </div>
+                  );
+                })}
+
+                {activeDeductionsCfg.map((d) => {
+                  const isLegacy = LEGACY_DEDUCTION_KEYS.has(d.key);
+                  const val = isLegacy
+                    ? structureForm[d.key] ?? 0
+                    : structureForm.customDedMap?.[d.key] ?? 0;
+                  return (
+                    <div key={d.key}>
+                      <label className="block text-[10px] font-semibold text-rose-700 uppercase tracking-wider mb-1">
+                        - {d.label} (₹)
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        value={val}
+                        onChange={(e) => {
+                          const num = Number(e.target.value);
+                          if (isLegacy) {
+                            setStructureForm((prev) => ({ ...prev, [d.key]: num }));
+                          } else {
+                            setStructureForm((prev) => ({
+                              ...prev,
+                              customDedMap: { ...prev.customDedMap, [d.key]: num },
+                            }));
+                          }
+                        }}
+                        className="w-full bg-rose-50/40 border border-rose-200 rounded-md px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:outline-none focus:border-red-500"
+                      />
+                    </div>
+                  );
+                })}
               </div>
 
               <div className="pt-2 border-t border-slate-100">
@@ -1486,9 +2064,7 @@ const PayrollManagement = () => {
               <div>
                 <h3 className="text-sm font-bold text-slate-800 flex items-center gap-2">
                   <SparklesIcon className="w-4 h-4 text-sky-600" />
-                  <span>
-                    Update & Confirm Holidays — {MONTHS[selectedMonth - 1]?.label} {selectedYear}
-                  </span>
+                  <span>Update & Confirm Holidays — {activePeriodLabel}</span>
                 </h3>
                 <p className="text-[11px] text-slate-400 mt-0.5">
                   Confirmed holidays are treated as paid off-days and excluded from Absent/LOP deductions.
@@ -1505,7 +2081,6 @@ const PayrollManagement = () => {
               </button>
             </div>
 
-            {/* Quick Add / Update Holiday Form */}
             <form
               onSubmit={handleAddOrUpdateHoliday}
               className="mt-4 p-3 rounded-lg bg-slate-50 border border-slate-200/80 space-y-2.5"
@@ -1516,7 +2091,7 @@ const PayrollManagement = () => {
                 </span>
                 <button
                   type="button"
-                  onClick={handleMarkMonthSundays}
+                  onClick={handleMarkPeriodSundays}
                   disabled={savingHoliday}
                   className="px-2.5 py-1 rounded bg-sky-100 hover:bg-sky-200 text-sky-700 font-semibold text-[10px] transition"
                 >
@@ -1559,7 +2134,7 @@ const PayrollManagement = () => {
                   <button
                     type="submit"
                     disabled={savingHoliday}
-                    className="px-3 py-1.5 rounded-md bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold shrink-0"
+                    className="px-3 py-1.5 rounded-md bg-red-600 hover:bg-red-700 text-white text-xs font-semibold shrink-0"
                   >
                     Save
                   </button>
@@ -1567,15 +2142,14 @@ const PayrollManagement = () => {
               </div>
             </form>
 
-            {/* Existing Holidays List */}
             <div className="mt-4">
               <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-2">
-                Marked Holidays in {MONTHS[selectedMonth - 1]?.label} ({monthHolidays.length})
+                Marked Holidays in Period ({monthHolidays.length})
               </div>
 
               {monthHolidays.length === 0 ? (
                 <div className="p-6 text-center rounded-lg border border-dashed border-slate-200 text-slate-400 text-xs">
-                  No holidays marked for this month yet. Add one above or click &ldquo;Mark All Sundays Off&rdquo;.
+                  No holidays marked for this period yet. Add one above or click &ldquo;Mark All Sundays Off&rdquo;.
                 </div>
               ) : (
                 <div className="divide-y divide-slate-100 border border-slate-200 rounded-lg max-h-52 overflow-y-auto">
@@ -1611,7 +2185,6 @@ const PayrollManagement = () => {
               )}
             </div>
 
-            {/* Confirmation Footer */}
             <div className="flex flex-wrap items-center justify-end gap-2 pt-4 mt-4 border-t border-slate-100">
               <button
                 type="button"
@@ -1645,10 +2218,5 @@ const PayrollManagement = () => {
     </div>
   );
 };
-
-function MONTHS_NAMES_HELPER(m) {
-  return MONTHS[(m || 1) - 1]?.label || "";
-}
-const MONTH_NAMES_SHORT = (m) => MONTHS_NAMES_HELPER(m).slice(0, 3);
 
 export default PayrollManagement;

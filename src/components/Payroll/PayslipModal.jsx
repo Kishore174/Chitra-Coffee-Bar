@@ -21,8 +21,18 @@ const PayslipModal = ({ payroll, onClose }) => {
   if (!payroll) return null;
 
   const staff = payroll.auditor || {};
-  const monthLabel = `${MONTH_NAMES[(payroll.month || 1) - 1]} ${payroll.year}`;
+  const monthLabel =
+    payroll.isCustomRange && payroll.periodStart && payroll.periodEnd
+      ? `${dayjs(payroll.periodStart).format("DD MMM YYYY")} – ${dayjs(payroll.periodEnd).format("DD MMM YYYY")}`
+      : `${MONTH_NAMES[(payroll.month || 1) - 1]} ${payroll.year}`;
   const empCode = staff._id ? `CCB-${String(staff._id).slice(-5).toUpperCase()}` : "—";
+
+  const extraAllowances = (payroll.customAllowances || []).filter(
+    (a) => !["hra", "conveyanceAllowance", "otherAllowance"].includes(a.key)
+  );
+  const extraDeductions = (payroll.customDeductions || []).filter(
+    (d) => !["pfDeduction", "esiDeduction"].includes(d.key)
+  );
 
   const handlePrint = () => {
     window.print();
@@ -280,6 +290,14 @@ const PayslipModal = ({ payroll, onClose }) => {
                         {formatAmount(payroll.bonus)}
                       </td>
                     </tr>
+                    {extraAllowances.map((a, idx) => (
+                      <tr key={a.key || idx}>
+                        <td className="border border-red-200 px-2.5 py-1.5 text-slate-700">{a.label}</td>
+                        <td className="border border-red-200 px-2.5 py-1.5 text-right font-medium text-slate-800">
+                          {formatAmount(a.amount)}
+                        </td>
+                      </tr>
+                    ))}
                     <tr className="bg-slate-50/80">
                       <td className="border border-red-200 px-2.5 py-2 font-bold text-slate-900">
                         Gross Income Total
@@ -337,14 +355,14 @@ const PayslipModal = ({ payroll, onClose }) => {
                           {formatAmount(payroll.advanceDeduction)}
                         </td>
                       </tr>
-                      <tr>
-                        <td className="border border-red-200 px-2.5 py-1.5 text-transparent select-none">-</td>
-                        <td className="border border-red-200 px-2.5 py-1.5 text-transparent select-none">-</td>
-                      </tr>
-                      <tr>
-                        <td className="border border-red-200 px-2.5 py-1.5 text-transparent select-none">-</td>
-                        <td className="border border-red-200 px-2.5 py-1.5 text-transparent select-none">-</td>
-                      </tr>
+                      {extraDeductions.map((d, idx) => (
+                        <tr key={d.key || idx}>
+                          <td className="border border-red-200 px-2.5 py-1.5 text-slate-700">{d.label}</td>
+                          <td className="border border-red-200 px-2.5 py-1.5 text-right font-medium text-slate-800">
+                            {formatAmount(d.amount)}
+                          </td>
+                        </tr>
+                      ))}
                       <tr className="bg-slate-50/80">
                         <td className="border border-red-200 px-2.5 py-2 font-bold text-slate-900">
                           Total Deductions
